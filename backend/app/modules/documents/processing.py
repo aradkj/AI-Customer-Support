@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from app.ai.embeddings import EmbeddingProvider
 from app.core.config import Settings
 from app.core.errors import AppError
+from app.core.tenant import apply_db_tenant_context
 from app.core.types import DocumentStatus, JobStatus, VersionProcessingStatus
 from app.infrastructure.parsers import parse_document
 from app.infrastructure.storage import StorageBackend
@@ -55,6 +56,8 @@ class DocumentProcessor:
 
         start = time.perf_counter()
         now = _utc_now()
+        # Bind strict org-scoped RLS context for this processing transaction.
+        apply_db_tenant_context(session, org_id=job.organization_id, bypass_rls=False)
         doc = session.execute(
             select(Document).where(
                 Document.id == job.document_id,
@@ -216,8 +219,6 @@ class DocumentProcessor:
             failed_at = _utc_now()
 
             # Re-apply tenant context for PostgreSQL RLS after rollback!
-            from app.core.tenant import apply_db_tenant_context
-
             apply_db_tenant_context(session, org_id=job.organization_id, bypass_rls=False)
             re_job = session.get(DocumentProcessingJob, job.id)
             re_version = session.get(DocumentVersion, job.version_id)

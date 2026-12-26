@@ -170,6 +170,10 @@ async def upload_document(
 
     if process_now:
         job = _get_processor(request).process_job(db, job=job)
+        # Re-read updated doc/version inside an org-scoped RLS context.
+        from app.core.tenant import apply_db_tenant_context
+
+        apply_db_tenant_context(db, org_id=ctx.organization.id, bypass_rls=False)
         doc = db.get(Document, doc.id) or doc
         version = db.get(DocumentVersion, version.id) or version
 
@@ -354,6 +358,10 @@ async def upload_new_version(
 
     if process_now:
         job = _get_processor(request).process_job(db, job=job)
+        # Re-read updated doc/version inside an org-scoped RLS context.
+        from app.core.tenant import apply_db_tenant_context
+
+        apply_db_tenant_context(db, org_id=ctx.organization.id, bypass_rls=False)
         doc = db.get(Document, doc.id) or doc
         version = db.get(DocumentVersion, version.id) or version
 
