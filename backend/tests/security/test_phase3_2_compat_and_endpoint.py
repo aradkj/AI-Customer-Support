@@ -69,6 +69,9 @@ class _IdentityMismatchEmbedProvider:
             provider=self.provider_id,
             model=self._returned_model or model,
             dimensions=dimensions,
+            identity_verified=True,
+            identity_source="provider_response",
+            reported_model=self._returned_model or model,
         )
 
     def embed(self, texts: list[str], *, model: str, dimensions: int) -> EmbeddingBatchResult:

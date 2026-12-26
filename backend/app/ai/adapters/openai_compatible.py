@@ -6,6 +6,7 @@ or raw prompts. Never makes paid calls during normal CI (tested with HTTP mocks)
 
 import time
 from datetime import UTC, datetime
+from urllib.parse import urlparse
 
 import httpx
 
@@ -76,12 +77,19 @@ class OpenAICompatibleProvider:
             else (None if allow_private_host else DEFAULT_TRUSTED_CLOUD_HOSTNAMES)
         )
         effective_resolve_dns = resolve_dns if resolve_dns is not None else (not allow_private_host)
-        # Avoid blocking offline initialization for the built-in trusted hostname unless requested.
+        # Exact scheme+hostname match (never prefix match) for offline built-in default.
+        parsed_url = urlparse(base_url.strip())
+        is_exact_builtin_openai = (
+            parsed_url.scheme == "https"
+            and (parsed_url.hostname or "").lower() == "api.openai.com"
+            and parsed_url.username is None
+            and parsed_url.password is None
+        )
         if (
             resolve_dns is None
             and not allow_private_host
             and effective_allowlist == DEFAULT_TRUSTED_CLOUD_HOSTNAMES
-            and base_url.strip().rstrip("/").lower().startswith("https://api.openai.com")
+            and is_exact_builtin_openai
         ):
             effective_resolve_dns = False
         self._base_url = validate_provider_base_url(
@@ -351,13 +359,43 @@ class OpenAICompatibleProvider:
                 provider_id=self.provider_id,
             )
 
-        data = resp.json().get("data")
+        payload = resp.json()
+        data = payload.get("data")
         if not isinstance(data, list):
             raise ProviderError(
                 "Malformed /v1/embeddings response.",
                 kind=ProviderErrorKind.INVALID_RESPONSE,
                 provider_id=self.provider_id,
             )
+
+        reported_model_raw = payload.get("model")
+        if isinstance(reported_model_raw, str) and reported_model_raw.strip():
+            reported_model = reported_model_raw.strip()
+            if reported_model != model.strip():
+                raise ProviderError(
+                    f"Cloud provider reported mismatched embedding model '{reported_model}' "
+                    f"(expected '{model}').",
+                    kind=ProviderErrorKind.INVALID_RESPONSE,
+                    provider_id=self.provider_id,
+                )
+            identity = EmbeddingIdentity(
+                provider=self.provider_id,
+                model=model,
+                dimensions=dimensions,
+                identity_verified=True,
+                identity_source="provider_response",
+                reported_model=reported_model,
+            )
+        else:
+            identity = EmbeddingIdentity(
+                provider=self.provider_id,
+                model=model,
+                dimensions=dimensions,
+                identity_verified=False,
+                identity_source="request_declared",
+                reported_model=None,
+            )
+
         sorted_items = sorted(data, key=lambda item: int(item.get("index", 0)))
         raw_vecs = [item["embedding"] for item in sorted_items if isinstance(item, dict)]
         try:
@@ -370,7 +408,4 @@ class OpenAICompatibleProvider:
                 kind=ProviderErrorKind.INVALID_RESPONSE,
                 provider_id=self.provider_id,
             ) from exc
-        return EmbeddingBatchResult(
-            identity=self.embedding_identity(model=model, dimensions=dimensions),
-            vectors=validated,
-        )
+        return EmbeddingBatchResult(identity=identity, vectors=validated)

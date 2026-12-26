@@ -23,6 +23,7 @@ from app.ai.embeddings import (
 from app.core.errors import ValidationAppError
 from app.core.tenant import apply_db_tenant_context
 from app.core.types import (
+    AICapability,
     DataClassification,
     DataTransferPolicy,
     ProviderErrorKind,
@@ -70,7 +71,14 @@ class _CountingEmbedProvider:
         return []
 
     def embedding_identity(self, *, model: str, dimensions: int) -> EmbeddingIdentity:
-        return EmbeddingIdentity(provider=self.provider_id, model=model, dimensions=dimensions)
+        return EmbeddingIdentity(
+            provider=self.provider_id,
+            model=model,
+            dimensions=dimensions,
+            identity_verified=True,
+            identity_source="provider_response",
+            reported_model=model,
+        )
 
     def embed(self, texts: list[str], *, model: str, dimensions: int) -> EmbeddingBatchResult:
         self.calls += 1
@@ -301,7 +309,20 @@ def test_failed_reindex_preserves_existing_embeddings_and_records_failed_job(
 
     failing = _CountingEmbedProvider("ollama", ProviderLocality.LOCAL, fail=True)
     reg = ProviderRegistry()
-    reg.register(failing, enabled=True)
+    reg.register(
+        failing,
+        enabled=True,
+        configured_models=[
+            ModelDescriptor(
+                provider_id="ollama",
+                model_id="broken-v2",
+                display_name="Broken v2",
+                locality=ProviderLocality.LOCAL,
+                capabilities=frozenset({AICapability.EMBEDDING}),
+                embedding_dimensions=32,
+            )
+        ],
+    )
     job = EmbeddingReindexService(registry=reg).run_reindex(
         db_session,
         organization=org_row,
@@ -317,7 +338,20 @@ def test_failed_reindex_preserves_existing_embeddings_and_records_failed_job(
     # Bad dimension response is also rejected before writing vectors
     bad_dim = _CountingEmbedProvider("ollama", ProviderLocality.LOCAL, bad_dim=True)
     reg2 = ProviderRegistry()
-    reg2.register(bad_dim, enabled=True)
+    reg2.register(
+        bad_dim,
+        enabled=True,
+        configured_models=[
+            ModelDescriptor(
+                provider_id="ollama",
+                model_id="bad-dim-v2",
+                display_name="Bad Dim v2",
+                locality=ProviderLocality.LOCAL,
+                capabilities=frozenset({AICapability.EMBEDDING}),
+                embedding_dimensions=32,
+            )
+        ],
+    )
     job2 = EmbeddingReindexService(registry=reg2).run_reindex(
         db_session,
         organization=org_row,

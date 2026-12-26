@@ -13,7 +13,7 @@ from app.ai.embeddings import (
     EmbeddingBatchResult,
     EmbeddingIdentity,
 )
-from app.core.types import ProviderHealthState, ProviderLocality
+from app.core.types import AICapability, ProviderHealthState, ProviderLocality
 from tests.conftest import auth_headers, create_org, register_and_login
 
 
@@ -37,7 +37,14 @@ class _MockLocalEmbedProvider:
         return []
 
     def embedding_identity(self, *, model: str, dimensions: int) -> EmbeddingIdentity:
-        return EmbeddingIdentity(provider=self.provider_id, model=model, dimensions=dimensions)
+        return EmbeddingIdentity(
+            provider=self.provider_id,
+            model=model,
+            dimensions=dimensions,
+            identity_verified=True,
+            identity_source="provider_response",
+            reported_model=model,
+        )
 
     def embed(self, texts: list[str], *, model: str, dimensions: int) -> EmbeddingBatchResult:
         if self._fail:
@@ -100,9 +107,29 @@ def test_org_ai_config_route_preview_usage_isolation_and_reindex(client: TestCli
     )
     assert ok.status_code == 200
 
-    # Register deterministic healthy local provider so routing test is host-independent
+    # Register deterministic healthy local provider with explicit model metadata
     registry = client.app.state.provider_registry  # type: ignore[attr-defined]
-    registry.register(_MockLocalEmbedProvider(), enabled=True)
+    registry.register(
+        _MockLocalEmbedProvider(),
+        enabled=True,
+        configured_models=[
+            ModelDescriptor(
+                provider_id="ollama",
+                model_id="llama3.2",
+                display_name="Llama 3.2",
+                locality=ProviderLocality.LOCAL,
+                capabilities=frozenset({AICapability.CHAT}),
+            ),
+            ModelDescriptor(
+                provider_id="ollama",
+                model_id="new-embed-v2",
+                display_name="New Embed v2",
+                locality=ProviderLocality.LOCAL,
+                capabilities=frozenset({AICapability.EMBEDDING}),
+                embedding_dimensions=32,
+            ),
+        ],
+    )
 
     # Route preview returns explainable decision without prompt content
     preview = client.post(

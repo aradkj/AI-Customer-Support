@@ -13,11 +13,22 @@ from app.core.errors import ExternalServiceError, ValidationAppError
 
 @dataclass(frozen=True)
 class EmbeddingIdentity:
-    """Identifies the embedding space so incompatible vectors are never compared."""
+    """Identifies the embedding space and whether identity was provider-verified."""
 
     provider: str
     model: str
     dimensions: int
+    identity_verified: bool = False
+    identity_source: str = "request_declared"
+    reported_model: str | None = None
+
+
+def _models_match(requested: str, reported: str, *, allow_ollama_latest: bool = False) -> bool:
+    req = requested.strip()
+    rep = reported.strip()
+    if rep == req:
+        return True
+    return bool(allow_ollama_latest and ":" not in req and rep == f"{req}:latest")
 
 
 @dataclass(frozen=True)
@@ -133,6 +144,7 @@ class OllamaEmbeddingProvider:
             return EmbeddingBatchResult(identity=self._identity, vectors=())
 
         all_vectors: list[tuple[float, ...]] = []
+        reported_models: set[str] = set()
         with httpx.Client(timeout=self._timeout) as client:
             for start in range(0, len(texts), self._batch_size):
                 batch = texts[start : start + self._batch_size]
@@ -155,6 +167,16 @@ class OllamaEmbeddingProvider:
                     )
 
                 data = resp.json()
+                reported = data.get("model")
+                if isinstance(reported, str) and reported.strip():
+                    if not _models_match(self._identity.model, reported, allow_ollama_latest=True):
+                        raise ValidationAppError(
+                            f"Ollama reported mismatched embedding model '{reported}' "
+                            f"(expected '{self._identity.model}').",
+                            code="model_identity_mismatch",
+                        )
+                    reported_models.add(reported.strip())
+
                 raw_embeddings = data.get("embeddings")
                 if not isinstance(raw_embeddings, list):
                     raise ExternalServiceError(
@@ -168,7 +190,25 @@ class OllamaEmbeddingProvider:
                 )
                 all_vectors.extend(validated)
 
-        return EmbeddingBatchResult(identity=self._identity, vectors=tuple(all_vectors))
+        if reported_models:
+            identity = EmbeddingIdentity(
+                provider=self._identity.provider,
+                model=self._identity.model,
+                dimensions=self._identity.dimensions,
+                identity_verified=True,
+                identity_source="provider_response",
+                reported_model=sorted(reported_models)[0],
+            )
+        else:
+            identity = EmbeddingIdentity(
+                provider=self._identity.provider,
+                model=self._identity.model,
+                dimensions=self._identity.dimensions,
+                identity_verified=False,
+                identity_source="request_declared",
+                reported_model=None,
+            )
+        return EmbeddingBatchResult(identity=identity, vectors=tuple(all_vectors))
 
 
 _WORD_RE = re.compile(r"\w+", re.UNICODE)
