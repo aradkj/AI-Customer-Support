@@ -53,6 +53,14 @@ Endpoints:
 - **Invitations**: `POST/GET /api/v1/organizations/{org_id}/invitations`, `POST .../revoke`, `POST /api/v1/invitations/accept`
 - **Audit**: `GET /api/v1/organizations/{org_id}/audit-events`
 
+### Phase 2 API Overview (Documents, Knowledge Base & RAG)
+- **Collections**: `POST/GET /api/v1/organizations/{org_id}/collections`, `GET/PATCH .../collections/{collection_id}`, `POST .../archive`, `POST/GET/DELETE .../documents`
+- **Documents & Versioning**: `POST/GET /api/v1/organizations/{org_id}/documents`, `GET/PATCH/DELETE .../documents/{document_id}`, `POST/GET .../versions`, `POST .../archive`, `GET .../jobs`, `POST .../jobs/{job_id}/retry`
+- **Hybrid Retrieval & Citations**: `POST /api/v1/organizations/{org_id}/retrieval/query`, `GET /api/v1/organizations/{org_id}/citations/{citation_id}`
+
+Supported upload formats: `.pdf`, `.docx`, `.html`/`.htm`, `.md`, `.txt` (validated by size, extension, filename normalization, and magic-byte/binary checks).
+Live embeddings use `EMBEDDING_PROVIDER=ollama` with a dedicated embedding model (e.g., `ollama pull nomic-embed-text`).
+
 ### Frontend
 
 ```bash

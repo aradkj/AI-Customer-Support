@@ -59,6 +59,20 @@ class Settings(BaseSettings):
     # Storage
     document_storage_path: str = "./data/uploads"
     max_upload_size_mb: int = Field(default=25, ge=1, le=200)
+    max_docx_uncompressed_mb: int = Field(default=50, ge=1, le=500)
+    max_document_chunks: int = Field(default=5000, ge=10, le=50000)
+
+    # Embeddings & RAG (Phase 2)
+    embedding_provider: Literal["ollama", "unconfigured"] = "unconfigured"
+    embedding_model: str = "nomic-embed-text"
+    embedding_dimensions: int = Field(default=768, ge=1, le=4096)
+    chunk_max_chars: int = Field(default=1200, ge=100, le=10000)
+    chunk_overlap_chars: int = Field(default=150, ge=0, le=2000)
+    rag_default_top_k: int = Field(default=5, ge=1, le=50)
+    rag_candidate_limit: int = Field(default=25, ge=5, le=200)
+    rag_rrf_k: int = Field(default=60, ge=1, le=200)
+    rag_min_score_threshold: float = Field(default=0.01, ge=0.0, le=1.0)
+    processing_max_attempts: int = Field(default=3, ge=1, le=10)
 
     @field_validator("log_level")
     @classmethod

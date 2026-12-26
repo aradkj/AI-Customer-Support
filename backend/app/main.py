@@ -10,17 +10,41 @@ from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 
 from app import __version__
+from app.ai.embeddings import (
+    EmbeddingProvider,
+    OllamaEmbeddingProvider,
+    UnconfiguredEmbeddingProvider,
+)
 from app.api.v1.router import api_v1_router
 from app.core.config import Settings, get_settings
 from app.core.database import build_engine, build_session_factory
 from app.core.errors import register_exception_handlers
 from app.core.logging import configure_logging, request_id_ctx
 from app.core.rate_limit import InMemoryRateLimiter
+from app.infrastructure.storage import LocalFilesystemStorage, StorageBackend
 
 logger = logging.getLogger(__name__)
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+def _build_default_embedder(settings: Settings) -> EmbeddingProvider:
+    if settings.embedding_provider == "ollama":
+        return OllamaEmbeddingProvider(
+            base_url=settings.ollama_base_url,
+            model=settings.embedding_model,
+            dimensions=settings.embedding_dimensions,
+        )
+    return UnconfiguredEmbeddingProvider(
+        model=settings.embedding_model,
+        dimensions=settings.embedding_dimensions,
+    )
+
+
+def create_app(
+    settings: Settings | None = None,
+    *,
+    storage: StorageBackend | None = None,
+    embedding_provider: EmbeddingProvider | None = None,
+) -> FastAPI:
     """Build and configure the FastAPI application instance."""
     resolved_settings = settings or get_settings()
     resolved_settings.validate_production_safety()
@@ -55,6 +79,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.engine = engine
     app.state.session_factory = session_factory
     app.state.rate_limiter = InMemoryRateLimiter()
+    app.state.storage = storage or LocalFilesystemStorage(resolved_settings.document_storage_path)
+    app.state.embedding_provider = embedding_provider or _build_default_embedder(resolved_settings)
 
     app.add_middleware(
         CORSMiddleware,

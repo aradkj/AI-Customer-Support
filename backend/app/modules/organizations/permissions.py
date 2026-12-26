@@ -23,6 +23,13 @@ class Permission(StrEnum):
     INVITATION_CREATE = "invitation:create"
     INVITATION_REVOKE = "invitation:revoke"
     AUDIT_READ = "audit:read"
+    KNOWLEDGE_READ = "knowledge:read"
+    KNOWLEDGE_MANAGE = "knowledge:manage"
+    DOCUMENT_READ = "document:read"
+    DOCUMENT_UPLOAD = "document:upload"
+    DOCUMENT_MANAGE = "document:manage"
+    DOCUMENT_DELETE = "document:delete"
+    RETRIEVAL_QUERY = "retrieval:query"
 
 
 ROLE_RANK: dict[OrgRole, int] = {
@@ -39,6 +46,9 @@ ROLE_PERMISSIONS: dict[OrgRole, frozenset[Permission]] = {
             Permission.ORG_READ,
             Permission.POLICY_READ,
             Permission.MEMBER_READ,
+            Permission.KNOWLEDGE_READ,
+            Permission.DOCUMENT_READ,
+            Permission.RETRIEVAL_QUERY,
         }
     ),
     OrgRole.SUPPORT_AGENT: frozenset(
@@ -46,6 +56,9 @@ ROLE_PERMISSIONS: dict[OrgRole, frozenset[Permission]] = {
             Permission.ORG_READ,
             Permission.POLICY_READ,
             Permission.MEMBER_READ,
+            Permission.KNOWLEDGE_READ,
+            Permission.DOCUMENT_READ,
+            Permission.RETRIEVAL_QUERY,
         }
     ),
     OrgRole.SUPERVISOR: frozenset(
@@ -55,6 +68,10 @@ ROLE_PERMISSIONS: dict[OrgRole, frozenset[Permission]] = {
             Permission.MEMBER_READ,
             Permission.INVITATION_READ,
             Permission.AUDIT_READ,
+            Permission.KNOWLEDGE_READ,
+            Permission.DOCUMENT_READ,
+            Permission.DOCUMENT_UPLOAD,
+            Permission.RETRIEVAL_QUERY,
         }
     ),
     OrgRole.ORG_ADMIN: frozenset(
@@ -71,6 +88,13 @@ ROLE_PERMISSIONS: dict[OrgRole, frozenset[Permission]] = {
             Permission.INVITATION_CREATE,
             Permission.INVITATION_REVOKE,
             Permission.AUDIT_READ,
+            Permission.KNOWLEDGE_READ,
+            Permission.KNOWLEDGE_MANAGE,
+            Permission.DOCUMENT_READ,
+            Permission.DOCUMENT_UPLOAD,
+            Permission.DOCUMENT_MANAGE,
+            Permission.DOCUMENT_DELETE,
+            Permission.RETRIEVAL_QUERY,
         }
     ),
     OrgRole.OWNER: frozenset(
@@ -90,6 +114,13 @@ ROLE_PERMISSIONS: dict[OrgRole, frozenset[Permission]] = {
             Permission.INVITATION_CREATE,
             Permission.INVITATION_REVOKE,
             Permission.AUDIT_READ,
+            Permission.KNOWLEDGE_READ,
+            Permission.KNOWLEDGE_MANAGE,
+            Permission.DOCUMENT_READ,
+            Permission.DOCUMENT_UPLOAD,
+            Permission.DOCUMENT_MANAGE,
+            Permission.DOCUMENT_DELETE,
+            Permission.RETRIEVAL_QUERY,
         }
     ),
 }

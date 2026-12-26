@@ -10,6 +10,8 @@ from app.core.config import get_settings
 from app.core.database import Base
 from app.modules.audit import models as _audit_models  # noqa: F401
 from app.modules.auth import models as _auth_models  # noqa: F401
+from app.modules.documents import models as _doc_models  # noqa: F401
+from app.modules.knowledge import models as _knowledge_models  # noqa: F401
 from app.modules.organizations import models as _org_models  # noqa: F401
 
 config = context.config

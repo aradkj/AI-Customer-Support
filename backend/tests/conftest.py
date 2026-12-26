@@ -9,11 +9,14 @@ from fastapi.testclient import TestClient
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from app.ai.embeddings import DeterministicTestEmbeddingProvider
 from app.core.config import Settings
 from app.core.database import Base
 from app.main import create_app
 from app.modules.audit import models as _audit_models  # noqa: F401
 from app.modules.auth import models as _auth_models  # noqa: F401
+from app.modules.documents import models as _doc_models  # noqa: F401
+from app.modules.knowledge import models as _knowledge_models  # noqa: F401
 from app.modules.organizations import models as _org_models  # noqa: F401
 
 
@@ -38,7 +41,10 @@ def test_settings(tmp_path: Path) -> Settings:
 @pytest.fixture
 def client(test_settings: Settings) -> Generator[TestClient, None, None]:
     """Provide a FastAPI TestClient with a clean schema for every test."""
-    app = create_app(settings=test_settings)
+    app = create_app(
+        settings=test_settings,
+        embedding_provider=DeterministicTestEmbeddingProvider(dimensions=64),
+    )
     engine = app.state.engine
 
     if engine.dialect.name == "sqlite":
@@ -49,6 +55,13 @@ def client(test_settings: Settings) -> Generator[TestClient, None, None]:
         with engine.begin() as conn:
             conn.execute(text("SELECT set_config('app.rls_bypass', 'true', true)"))
             for tbl in (
+                "chunk_embeddings",
+                "document_chunks",
+                "collection_documents",
+                "knowledge_collections",
+                "document_processing_jobs",
+                "document_versions",
+                "documents",
                 "audit_events",
                 "organization_invitations",
                 "organization_memberships",

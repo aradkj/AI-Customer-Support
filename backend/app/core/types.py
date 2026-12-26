@@ -92,3 +92,57 @@ class AuditOutcome(StrEnum):
     SUCCESS = "success"
     DENIED = "denied"
     FAILURE = "failure"
+
+
+class CollectionStatus(StrEnum):
+    """Lifecycle status for a knowledge collection."""
+
+    ACTIVE = "active"
+    ARCHIVED = "archived"
+
+
+class DocumentStatus(StrEnum):
+    """Lifecycle status for a logical document."""
+
+    UPLOADED = "uploaded"
+    PENDING_PROCESSING = "pending_processing"
+    PROCESSING = "processing"
+    INDEXED = "indexed"
+    FAILED = "failed"
+    ARCHIVED = "archived"
+
+
+class VersionProcessingStatus(StrEnum):
+    """Parsing/indexing status for an immutable document version."""
+
+    PENDING = "pending"
+    PROCESSING = "processing"
+    INDEXED = "indexed"
+    FAILED = "failed"
+
+
+class JobStatus(StrEnum):
+    """Lifecycle status for a document processing job."""
+
+    PENDING = "pending"
+    RUNNING = "running"
+    SUCCEEDED = "succeeded"
+    FAILED = "failed"
+
+
+class BlockType(StrEnum):
+    """Structural block type preserved by document parsers."""
+
+    HEADING = "heading"
+    PARAGRAPH = "paragraph"
+    LIST_ITEM = "list_item"
+    TABLE = "table"
+    CODE = "code"
+
+
+class RetrievalSource(StrEnum):
+    """Origin of a retrieval candidate."""
+
+    SEMANTIC = "semantic"
+    LEXICAL = "lexical"
+    BOTH = "both"
