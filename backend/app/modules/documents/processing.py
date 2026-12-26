@@ -56,18 +56,23 @@ class DocumentProcessor:
 
         start = time.perf_counter()
         now = _utc_now()
+        # Snapshot identifiers before any flush/rollback can expire ORM state under RLS.
+        job_id = job.id
+        org_id = job.organization_id
+        doc_id = job.document_id
+        version_id = job.version_id
         # Bind strict org-scoped RLS context for this processing transaction.
-        apply_db_tenant_context(session, org_id=job.organization_id, bypass_rls=False)
+        apply_db_tenant_context(session, org_id=org_id, bypass_rls=False)
         doc = session.execute(
             select(Document).where(
-                Document.id == job.document_id,
-                Document.organization_id == job.organization_id,
+                Document.id == doc_id,
+                Document.organization_id == org_id,
             )
         ).scalar_one_or_none()
         version = session.execute(
             select(DocumentVersion).where(
-                DocumentVersion.id == job.version_id,
-                DocumentVersion.organization_id == job.organization_id,
+                DocumentVersion.id == version_id,
+                DocumentVersion.organization_id == org_id,
             )
         ).scalar_one_or_none()
         if doc is None or version is None:
@@ -81,6 +86,7 @@ class DocumentProcessor:
 
         job.status = JobStatus.RUNNING.value
         job.attempts += 1
+        attempts_count = job.attempts
         job.started_at = now
         job.error_code = None
         job.error_message = None
@@ -219,14 +225,14 @@ class DocumentProcessor:
             failed_at = _utc_now()
 
             # Re-apply tenant context for PostgreSQL RLS after rollback!
-            apply_db_tenant_context(session, org_id=job.organization_id, bypass_rls=False)
-            re_job = session.get(DocumentProcessingJob, job.id)
-            re_version = session.get(DocumentVersion, job.version_id)
-            re_doc = session.get(Document, job.document_id)
+            apply_db_tenant_context(session, org_id=org_id, bypass_rls=False)
+            re_job = session.get(DocumentProcessingJob, job_id)
+            re_version = session.get(DocumentVersion, version_id)
+            re_doc = session.get(Document, doc_id)
 
             if re_job is not None:
                 re_job.status = JobStatus.FAILED.value
-                re_job.attempts = job.attempts
+                re_job.attempts = attempts_count
                 re_job.error_code = err_code[:64]
                 re_job.error_message = err_msg[:500]
                 re_job.completed_at = failed_at
@@ -246,9 +252,9 @@ class DocumentProcessor:
             logger.warning(
                 "Document processing failed",
                 extra={
-                    "org_id": job.organization_id,
-                    "document_id": job.document_id,
-                    "version_id": job.version_id,
+                    "org_id": org_id,
+                    "document_id": doc_id,
+                    "version_id": version_id,
                     "error_code": err_code,
                 },
             )
