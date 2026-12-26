@@ -6,7 +6,18 @@
 - **Branch**: `main`
 - **Workspace**: `C:\AI\AI-Customer-Support` *(prompt referenced `C:\AI\customer-support`; verified exact repo and HEAD in active workspace)*
 - **Starting commit SHA**: `af8ae2970e946aef56c44ed17a0b928685417240`
-- **Final commit SHA**: Updated upon final push & CI verification
+- **CI-verified Phase 1 implementation SHA**: `11e0f6c44ca8c76535ad7730dd544215bf0e0384`
+- **GitHub Actions CI run**: https://github.com/aradkj/AI-Customer-Support/actions/runs/51955405737 — **`completed / success`**
+  - `Backend (Lint, Migrations, Tests)`: **success** ([job](https://github.com/aradkj/AI-Customer-Support/actions/runs/51955405737/job/160636488650))
+  - `Validate Docker Compose`: **success** ([job](https://github.com/aradkj/AI-Customer-Support/actions/runs/51955405737/job/160636488940))
+  - `PostgreSQL Migrations & RLS Integration Tests`: **success** ([job](https://github.com/aradkj/AI-Customer-Support/actions/runs/51955405737/job/160636489014)) — ran full suite under non-superuser `app_runtime` role against `pgvector/pgvector:pg16` with `FORCE ROW LEVEL SECURITY` enabled!
+  - `Frontend (Typecheck & Build)`: **success** ([job](https://github.com/aradkj/AI-Customer-Support/actions/runs/51955405737/job/160636489036))
+
+## Real PostgreSQL RLS Defects Caught & Fixed via CI
+1. Docker's default `POSTGRES_USER` (`support`) has `SUPERUSER` privilege, which bypasses `FORCE ROW LEVEL SECURITY`. CI now creates a `NOSUPERUSER NOBYPASSRLS` role (`app_runtime`) and runs the full test suite as `app_runtime`.
+2. Pre-insert slug uniqueness check in `OrganizationService.create_organization` now binds `bypass_rls=True` before the query so duplicate slugs return `409 Conflict` under non-superuser RLS.
+3. Direct `OrganizationInvitation` queries in `test_invitations_api.py` now bind `app.current_org_id` explicitly before querying under RLS.
+4. Removed 11 redundant post-commit `session.refresh(...)` calls in `OrganizationService` (replacing with pre-commit `session.flush()` and relying on `expire_on_commit=False`) because `COMMIT` clears transaction-local `app.current_org_id` and caused `InvalidRequestError: Could not refresh instance` under `FORCE ROW LEVEL SECURITY`.
 
 ## Architecture Decisions Added
 - [ADR-0005](../DECISIONS/ADR-0005-authentication-and-token-lifecycle.md) — `scrypt` password hashing, short-lived JWT access tokens, SHA-256 hashed rotating refresh tokens with family-based replay detection, honest `EmailSender` interface.
