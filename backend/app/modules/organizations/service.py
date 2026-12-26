@@ -131,8 +131,8 @@ class OrganizationService:
             outcome=AuditOutcome.SUCCESS,
             metadata={"slug": org.slug, "data_transfer_policy": org.data_transfer_policy},
         )
+        session.flush()
         session.commit()
-        session.refresh(org)
         return org
 
     def list_accessible_organizations(
@@ -213,8 +213,8 @@ class OrganizationService:
             outcome=AuditOutcome.SUCCESS,
             metadata=changed,
         )
+        session.flush()
         session.commit()
-        session.refresh(organization)
         return organization
 
     def deactivate_organization(
@@ -238,8 +238,8 @@ class OrganizationService:
             actor_email=actor.email,
             outcome=AuditOutcome.SUCCESS,
         )
+        session.flush()
         session.commit()
-        session.refresh(organization)
         return organization
 
     def reactivate_organization(
@@ -263,8 +263,8 @@ class OrganizationService:
             actor_email=actor.email,
             outcome=AuditOutcome.SUCCESS,
         )
+        session.flush()
         session.commit()
-        session.refresh(organization)
         return organization
 
     # ------------------------------------------------------------------
@@ -311,8 +311,8 @@ class OrganizationService:
                 "allow_redacted_cloud_fallback": allow_redacted_cloud_fallback,
             },
         )
+        session.flush()
         session.commit()
-        session.refresh(organization)
         return organization
 
     def evaluate_data_transfer(
@@ -443,8 +443,8 @@ class OrganizationService:
                 "new_role": new_role.value,
             },
         )
+        session.flush()
         session.commit()
-        session.refresh(membership)
         return membership, target_user
 
     def change_membership_status(
@@ -494,8 +494,8 @@ class OrganizationService:
                 "new_status": new_status.value,
             },
         )
+        session.flush()
         session.commit()
-        session.refresh(membership)
         return membership, target_user
 
     def transfer_ownership(
@@ -543,8 +543,8 @@ class OrganizationService:
                 "new_owner_user_id": target_user.id,
             },
         )
+        session.flush()
         session.commit()
-        session.refresh(target_membership)
         return target_membership, target_user
 
     # ------------------------------------------------------------------
@@ -625,8 +625,8 @@ class OrganizationService:
             outcome=AuditOutcome.SUCCESS,
             metadata={"invitee_email": normalized_email, "role": role.value},
         )
+        session.flush()
         session.commit()
-        session.refresh(invitation)
 
         email_sent = self._email_sender.send_invitation(
             recipient=normalized_email,
@@ -698,8 +698,8 @@ class OrganizationService:
             outcome=AuditOutcome.SUCCESS,
             metadata={"invitee_email": invitation.email},
         )
+        session.flush()
         session.commit()
-        session.refresh(invitation)
         return invitation
 
     def accept_invitation(
@@ -791,6 +791,6 @@ class OrganizationService:
             outcome=AuditOutcome.SUCCESS,
             metadata={"role": invitation.role, "membership_id": membership.id},
         )
+        session.flush()
         session.commit()
-        session.refresh(membership)
         return membership
