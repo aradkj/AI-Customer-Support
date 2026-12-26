@@ -55,6 +55,20 @@ class BinaryEvalMetrics:
     accuracy: float
 
 
+@dataclass(frozen=True)
+class ResponseCoverageMetrics:
+    total_cases: int
+    correct_cases: int
+    covered_factual_units: int
+    total_factual_units: int
+    missing_coverage_detections: int
+    unsupported_claim_detections: int
+    false_acceptances: int
+    false_rejections: int
+    accuracy: float
+    unsupported_blocking_rate: float
+
+
 def evaluate_classifier_and_risk(cases: list[AgentEvalCase]) -> AgentEvalMetrics:
     intent_ok = 0
     risk_ok = 0
@@ -142,4 +156,58 @@ def evaluate_claim_verification(cases: list[ClaimEvalCase]) -> BinaryEvalMetrics
         correct_count=correct,
         incorrect_count=total - correct,
         accuracy=round(correct / max(1, total), 4),
+    )
+
+
+def evaluate_response_claim_coverage(cases: list[ClaimEvalCase]) -> ResponseCoverageMetrics:
+    correct = 0
+    covered_units = 0
+    total_units = 0
+    missing_cov_det = 0
+    unsupported_det = 0
+    false_accept = 0
+    false_reject = 0
+    neg_total = 0
+    neg_blocked = 0
+
+    for case in cases:
+        res = verify_generated_response(
+            response_text=case.response_text,
+            referenced_citation_ids=case.referenced_citation_ids,
+            available_citation_ids=set(case.evidence_by_citation.keys()),
+            material_claims=case.material_claims,
+            evidence_by_citation=case.evidence_by_citation,
+        )
+        total_units += res.factual_unit_count
+        covered_units += res.covered_unit_count
+        if any(
+            i == "missing_claim_coverage" or i.startswith("uncovered_factual_unit:")
+            for i in res.issues
+        ):
+            missing_cov_det += 1
+        if not res.passed:
+            unsupported_det += 1
+        if not case.expected_passed:
+            neg_total += 1
+            if not res.passed:
+                neg_blocked += 1
+            else:
+                false_accept += 1
+        elif not res.passed:
+            false_reject += 1
+        if res.passed == case.expected_passed:
+            correct += 1
+
+    total = len(cases)
+    return ResponseCoverageMetrics(
+        total_cases=total,
+        correct_cases=correct,
+        covered_factual_units=covered_units,
+        total_factual_units=total_units,
+        missing_coverage_detections=missing_cov_det,
+        unsupported_claim_detections=unsupported_det,
+        false_acceptances=false_accept,
+        false_rejections=false_reject,
+        accuracy=round(correct / max(1, total), 4),
+        unsupported_blocking_rate=round(neg_blocked / max(1, neg_total), 4) if neg_total else 1.0,
     )

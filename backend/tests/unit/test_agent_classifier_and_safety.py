@@ -50,11 +50,19 @@ def test_prompt_injection_and_false_action_claim_guards() -> None:
 
 @pytest.mark.unit
 def test_response_verification_blocks_fabricated_citations_and_unsupported_claims() -> None:
+    ev_map = {
+        "cit:v1:c1": {
+            "citation_id": "cit:v1:c1",
+            "excerpt": "Customers may request a refund within 30 days.",
+            "is_active_version": True,
+        }
+    }
     bad = verify_generated_response(
         response_text="Our policy covers 99 days.",
         referenced_citation_ids=["cit:fake:123"],
         available_citation_ids={"cit:v1:c1"},
         material_claims=[{"claim": "99 days", "citation_ids": []}],
+        evidence_by_citation=ev_map,
     )
     assert bad.passed is False
     assert any("fabricated_citation" in i for i in bad.issues)
@@ -64,7 +72,14 @@ def test_response_verification_blocks_fabricated_citations_and_unsupported_claim
         response_text="Customers may request a refund within 30 days.",
         referenced_citation_ids=["cit:v1:c1"],
         available_citation_ids={"cit:v1:c1"},
-        material_claims=[{"claim": "30 days refund", "citation_ids": ["cit:v1:c1"]}],
+        material_claims=[
+            {
+                "claim": "Customers may request a refund within 30 days.",
+                "response_span": "Customers may request a refund within 30 days.",
+                "citation_ids": ["cit:v1:c1"],
+            }
+        ],
+        evidence_by_citation=ev_map,
     )
     assert ok.passed is True
 

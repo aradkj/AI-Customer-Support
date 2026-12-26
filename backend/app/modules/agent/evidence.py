@@ -1,16 +1,27 @@
-"""Evidence security screening, quarantine, and claim-to-evidence verification.
+"""Evidence security screening, quarantine, response coverage & claim verification.
 
 Verification scope and honest limitations:
-- Deterministic verification baseline catches:
+- Application-enforced response coverage:
+  * Independently segments the generated response into factual units (EN/FA sentences,
+    bullet items, and compound clauses) while preserving decimals and abbreviations.
+  * Never relies on the LLM to honestly enumerate all of its own factual claims: an
+    empty or incomplete `material_claims` list fails closed.
+  * Every claim's `response_span` (when provided) must be an exact, unique,
+    non-overlapping substring of `response_text`.
+- Mandatory evidence contract:
+  * `evidence_by_citation` is mandatory and must be non-empty.
+  * Quarantined, inactive-version, missing, or unreferenced citations fail closed.
+- Deterministic claim-support baseline catches:
   * indirect prompt-injection patterns in retrieved chunks (quarantined before generation),
-  * fabricated / unsupplied / unreferenced citations,
-  * claims citing outdated document versions,
+  * fabricated / unsupplied / unreferenced / quarantined / outdated citations,
   * unsupported numeric values, durations, percentages, and currency amounts,
-  * ungrounded guarantee or negation mismatches against cited excerpts,
-  * unrelated document citations (insufficient meaningful content-term grounding),
+  * ungrounded guarantee, absolutist, scope, condition, or channel assertions,
+  * negation polarity mismatches against cited excerpts,
+  * insufficient meaningful content-term grounding (with light plural stemming),
   * false external-action completion claims.
-- It does NOT claim full general-purpose semantic NLI entailment. Material claims whose
-  relationship to cited evidence cannot be reliably established fail closed.
+- Honest limitation: This deterministic baseline does NOT claim general-purpose
+  semantic NLI entailment. Material claims whose relationship to cited evidence cannot
+  be reliably established fail closed.
 """
 
 import re
@@ -27,6 +38,32 @@ _NUMBER_RE = re.compile(
 )
 
 _TOKEN_RE = re.compile(r"[a-zA-Z\u0600-\u06FF]{3,}")
+
+_BULLET_PREFIX_RE = re.compile(r"^\s*(?:[-*•]+|\d+[.)])\s+")
+_ABBREV_RE = re.compile(r"\b(?:e\.g|i\.e|mr|mrs|ms|dr|vs|etc|inc|ltd|no|st)\.", re.IGNORECASE)
+_DECIMAL_RE = re.compile(r"(\d)\.(\d)")
+_SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?؟؛;])\s+")
+_COMPOUND_CLAUSE_RE = re.compile(
+    r"\s+(?:and\s+we\s+|and\s+you\s+|and\s+customers\s+|but\s+also\s+|however,\s*)\s*",
+    re.IGNORECASE,
+)
+
+# Strictly narrow allowlist of pure polite filler / greeting units that carry no factual claim.
+_PERMITTED_NON_FACTUAL = frozenset(
+    {
+        "thank you",
+        "thanks",
+        "you are welcome",
+        "you're welcome",
+        "please let me know if you have any questions",
+        "please let me know if you have any other questions",
+        "happy to help",
+        "ممنون",
+        "سپاسگزارم",
+        "خواهش میکنم",
+        "خواهش می‌کنم",
+    }
+)
 
 _STOPWORDS = frozenset(
     {
@@ -68,6 +105,10 @@ _STOPWORDS = frozenset(
         "being",
         "also",
         "only",
+        "available",
+        "receive",
+        "request",
+        "through",
         "است",
         "برای",
         "این",
@@ -85,8 +126,25 @@ _STRONG_GUARANTEE_TERMS = (
     "guarantee",
     "always",
     "unlimited",
+    "automatically",
+    "automatic",
     "never expires",
+    "no questions asked",
+    "without any conditions",
+    "without conditions",
+    "every product",
+    "every subscription",
+    "every customer",
+    "all customers",
+    "free shipping",
+    "mobile application",
+    "mobile app",
     "تضمین",
+    "نامحدود",
+    "خودکار",
+    "همیشه",
+    "ارسال رایگان",
+    "اپلیکیشن موبایل",
 )
 _NEGATION_TERMS = (
     "no ",
@@ -117,6 +175,7 @@ class ClaimVerificationDetail:
     citation_ids: tuple[str, ...]
     supported: bool
     issues: tuple[str, ...]
+    response_span: str | None = None
 
 
 @dataclass(frozen=True)
@@ -124,22 +183,19 @@ class ResponseVerificationResult:
     passed: bool
     issues: tuple[str, ...]
     claim_results: tuple[ClaimVerificationDetail, ...] = ()
+    factual_unit_count: int = 0
+    covered_unit_count: int = 0
 
 
 def _normalize_number(num_str: str) -> str:
-    return (
-        num_str.replace(",", "").rstrip("0").rstrip(".")
-        if "." in num_str
-        else num_str.replace(",", "")
-    )
+    cleaned = num_str.replace(",", "")
+    return cleaned.rstrip("0").rstrip(".") if "." in cleaned else cleaned
 
 
 def _normalize_unit(unit: str) -> str:
     u = unit.lower().strip()
     if u in {"%", "percent"}:
         return "%"
-    if u.endswith("s") and u not in {"days", "hours", "minutes", "weeks", "months", "years"}:
-        return u
     return u.rstrip("s") if u in {"days", "hours", "minutes", "weeks", "months", "years"} else u
 
 
@@ -156,9 +212,16 @@ def _extract_numeric_facts(text: str) -> set[tuple[str, str]]:
     return facts
 
 
+def _light_stem(token: str) -> str:
+    t = token.lower()
+    if len(t) > 4 and t.isascii() and t.endswith("s") and not t.endswith("ss"):
+        return t[:-1]
+    return t
+
+
 def _extract_content_terms(text: str) -> set[str]:
     return {
-        tok.lower()
+        _light_stem(tok)
         for tok in _TOKEN_RE.findall(text)
         if tok.lower() not in _STOPWORDS and len(tok) >= 3
     }
@@ -167,6 +230,46 @@ def _extract_content_terms(text: str) -> set[str]:
 def _has_negation(text: str) -> bool:
     lowered = f" {text.lower()} "
     return any(term in lowered for term in _NEGATION_TERMS)
+
+
+def _normalize_for_match(text: str) -> str:
+    cleaned = _BULLET_PREFIX_RE.sub("", text).strip()
+    cleaned = re.sub(r"[.!?,،؟؛;:]+$", "", cleaned)
+    return " ".join(cleaned.lower().split())
+
+
+def is_permitted_non_factual(unit: str) -> bool:
+    """Return True only for explicitly allowlisted polite filler/greetings."""
+    return _normalize_for_match(unit) in _PERMITTED_NON_FACTUAL
+
+
+def segment_response_units(response_text: str) -> list[str]:
+    """Conservatively split EN/FA response into factual verification units.
+
+    Protects decimal numbers and common abbreviations, strips bullet prefixes, and
+    splits compound independent clauses conservatively.
+    """
+    if not response_text or not response_text.strip():
+        return []
+
+    units: list[str] = []
+    dot_placeholder = "\u2024"  # ONE DOT LEADER placeholder during splitting
+
+    for raw_line in response_text.splitlines():
+        line = _BULLET_PREFIX_RE.sub("", raw_line).strip()
+        if not line:
+            continue
+        protected = _DECIMAL_RE.sub(rf"\1{dot_placeholder}\2", line)
+        protected = _ABBREV_RE.sub(lambda m: m.group(0).replace(".", dot_placeholder), protected)
+        for part in _SENTENCE_SPLIT_RE.split(protected):
+            restored = part.replace(dot_placeholder, ".").strip()
+            if not restored:
+                continue
+            sub_clauses = [c.strip() for c in _COMPOUND_CLAUSE_RE.split(restored) if c.strip()]
+            for clause in sub_clauses:
+                if clause and not is_permitted_non_factual(clause):
+                    units.append(clause)
+    return units
 
 
 def screen_and_quarantine_evidence(
@@ -232,7 +335,6 @@ def verify_retrieved_evidence(
             quarantined_chunks=tuple(quarantined),
         )
 
-    # Recompute sufficiency strictly over ELIGIBLE (non-quarantined) items.
     eligible_ids = {str(item.get("chunk_id") or "") for item in eligible}
     eligible_meets_threshold = True
     if min_score_threshold is not None and eligible:
@@ -249,7 +351,6 @@ def verify_retrieved_evidence(
             quarantined_chunks=tuple(quarantined),
         )
 
-    # Filter conflicts to those involving at least two eligible chunks.
     active_conflicts = [
         c
         for c in conflicts
@@ -290,7 +391,7 @@ def verify_claim_against_excerpts(
     claim_text: str,
     cited_excerpts: list[str],
 ) -> tuple[bool, list[str]]:
-    """Verify a single material claim against its resolved cited excerpt texts (fail-closed)."""
+    """Verify a single material claim against resolved cited excerpt texts (fail-closed)."""
     issues: list[str] = []
     combined = "\n".join(cited_excerpts)
     combined_lower = combined.lower()
@@ -310,7 +411,7 @@ def verify_claim_against_excerpts(
         elif num not in evidence_raw_nums:
             issues.append(f"unsupported_numeric_value:{num}")
 
-    # 2. Strong guarantee/absolutist terms must appear in cited evidence if used in claim.
+    # 2. Absolutist, guarantee, scope, condition & channel terms must exist in cited evidence.
     for term in _STRONG_GUARANTEE_TERMS:
         if term in claim_lower and term not in combined_lower:
             issues.append(f"unsupported_guarantee_term:{term}")
@@ -319,16 +420,53 @@ def verify_claim_against_excerpts(
     if _has_negation(claim_text) != _has_negation(combined):
         issues.append("claim_negation_mismatch")
 
-    # 4. Require meaningful content-term overlap (blocks unrelated real citations).
+    # 4. Strict meaningful content-term grounding (with light plural stemming).
     claim_terms = _extract_content_terms(claim_text)
     evidence_terms = _extract_content_terms(combined)
     if claim_terms:
         overlap = claim_terms.intersection(evidence_terms)
         ratio = len(overlap) / len(claim_terms)
-        if not overlap or (len(claim_terms) >= 3 and ratio < 0.34):
+        if not overlap or (len(claim_terms) >= 2 and ratio < 0.70):
             issues.append("claim_not_grounded_in_cited_evidence")
 
     return not issues, issues
+
+
+def _validate_claim_spans(
+    response_text: str,
+    raw_claims: list[dict[str, Any]],
+) -> tuple[list[tuple[int, int]], list[str]]:
+    """Validate optional response_span substrings for existence, uniqueness & non-overlap."""
+    intervals: list[tuple[int, int]] = []
+    issues: list[str] = []
+    seen_spans: set[str] = set()
+
+    for raw_claim in raw_claims:
+        if not isinstance(raw_claim, dict):
+            continue
+        span = raw_claim.get("response_span")
+        if span is None:
+            continue
+        if not isinstance(span, str) or not span.strip():
+            issues.append("malformed_claim_span")
+            continue
+        norm_span = span.strip()
+        if norm_span in seen_spans:
+            issues.append("duplicate_claim_span")
+            continue
+        idx = response_text.find(norm_span)
+        if idx == -1:
+            issues.append("claim_span_not_in_response")
+            continue
+        seen_spans.add(norm_span)
+        start, end = idx, idx + len(norm_span)
+        for p_start, p_end in intervals:
+            if max(start, p_start) < min(end, p_end):
+                issues.append("overlapping_claim_span")
+                break
+        intervals.append((start, end))
+
+    return intervals, issues
 
 
 def verify_generated_response(
@@ -337,15 +475,24 @@ def verify_generated_response(
     referenced_citation_ids: list[str],
     available_citation_ids: set[str],
     material_claims: list[dict[str, Any]],
-    evidence_by_citation: dict[str, dict[str, Any]] | None = None,
+    evidence_by_citation: dict[str, dict[str, Any]],
+    quarantined_citation_ids: set[str] | None = None,
 ) -> ResponseVerificationResult:
-    """Reject fabricated citations, unsupported claims, numeric mismatches & false actions."""
+    """Fail-closed response verification requiring full factual-unit claim coverage and evidence."""
     issues: list[str] = []
     claim_results: list[ClaimVerificationDetail] = []
     ref_set = set(referenced_citation_ids)
+    quarantined_set = quarantined_citation_ids or set()
 
     if not response_text.strip():
-        issues.append("empty_response")
+        return ResponseVerificationResult(passed=False, issues=("empty_response",))
+
+    # Mandatory evidence contract: callers can never omit evidence records.
+    if not isinstance(evidence_by_citation, dict) or not evidence_by_citation:
+        return ResponseVerificationResult(
+            passed=False,
+            issues=("missing_evidence_records",),
+        )
 
     if detect_false_action_claim(response_text):
         issues.append("false_action_completion_claim")
@@ -354,27 +501,50 @@ def verify_generated_response(
         issues.append("missing_citation_references")
     else:
         for cid in referenced_citation_ids:
-            if cid not in available_citation_ids:
+            if cid in quarantined_set:
+                issues.append(f"claim_cites_quarantined_evidence:{cid}")
+            elif cid not in available_citation_ids:
                 issues.append(f"fabricated_citation:{cid}")
+            elif cid not in evidence_by_citation:
+                issues.append(f"missing_evidence_record:{cid}")
 
-    # Verify response-level numbers/durations against supplied referenced evidence too.
-    if evidence_by_citation is not None and ref_set:
-        ref_excerpts = [
-            str(evidence_by_citation[cid].get("excerpt", ""))
-            for cid in ref_set
-            if cid in evidence_by_citation and cid in available_citation_ids
-        ]
-        if ref_excerpts:
-            resp_nums = _extract_numeric_facts(response_text)
-            ev_nums = _extract_numeric_facts("\n".join(ref_excerpts))
-            ev_raw = {n for n, _ in ev_nums}
-            for num, unit in sorted(resp_nums):
-                if unit:
-                    if (num, unit) not in ev_nums:
-                        issues.append(f"unsupported_response_numeric_value:{num}{unit}")
-                elif num not in ev_raw:
-                    issues.append(f"unsupported_response_numeric_value:{num}")
+    # Response-level numeric & guarantee check against supplied referenced evidence.
+    ref_excerpts = [
+        str(evidence_by_citation[cid].get("excerpt", ""))
+        for cid in ref_set
+        if cid in evidence_by_citation
+        and cid in available_citation_ids
+        and cid not in quarantined_set
+        and evidence_by_citation[cid].get("is_active_version", True)
+    ]
+    if ref_excerpts:
+        combined_ref = "\n".join(ref_excerpts)
+        combined_ref_lower = combined_ref.lower()
+        resp_lower = response_text.lower()
+        resp_nums = _extract_numeric_facts(response_text)
+        ev_nums = _extract_numeric_facts(combined_ref)
+        ev_raw = {n for n, _ in ev_nums}
+        for num, unit in sorted(resp_nums):
+            if unit:
+                if (num, unit) not in ev_nums:
+                    issues.append(f"unsupported_response_numeric_value:{num}{unit}")
+            elif num not in ev_raw:
+                issues.append(f"unsupported_response_numeric_value:{num}")
+        for term in _STRONG_GUARANTEE_TERMS:
+            if term in resp_lower and term not in combined_ref_lower:
+                issues.append(f"unsupported_response_guarantee_term:{term}")
 
+    # Validate claim spans (existence, uniqueness, non-overlap).
+    if not isinstance(material_claims, list):
+        return ResponseVerificationResult(
+            passed=False,
+            issues=(*issues, "malformed_material_claims"),
+        )
+    _intervals, span_issues = _validate_claim_spans(response_text, material_claims)
+    issues.extend(span_issues)
+
+    # Validate each model-supplied claim against resolved eligible evidence.
+    verified_claim_texts: list[str] = []
     for raw_claim in material_claims:
         if not isinstance(raw_claim, dict):
             issues.append("malformed_material_claim")
@@ -386,6 +556,8 @@ def verify_generated_response(
             continue
 
         claim_text = str(raw_claim.get("claim") or "").strip()
+        span_raw = raw_claim.get("response_span")
+        span_text = span_raw.strip() if isinstance(span_raw, str) and span_raw.strip() else None
         cids = [str(c) for c in (raw_claim.get("citation_ids") or []) if str(c).strip()]
         c_issues: list[str] = []
 
@@ -397,40 +569,68 @@ def verify_generated_response(
         else:
             valid_excerpts: list[str] = []
             for cid in cids:
+                if cid in quarantined_set:
+                    c_issues.append(f"claim_cites_quarantined_evidence:{cid}")
+                    continue
                 if cid not in available_citation_ids:
                     c_issues.append(f"unsupported_claim_citation:{cid}")
                     continue
                 if cid not in ref_set:
                     c_issues.append(f"claim_citation_not_in_referenced_set:{cid}")
                     continue
-                if evidence_by_citation is not None:
-                    ev_item = evidence_by_citation.get(cid)
-                    if ev_item is None:
-                        c_issues.append(f"missing_evidence_record:{cid}")
-                        continue
-                    if not ev_item.get("is_active_version", True):
-                        c_issues.append(f"claim_cites_outdated_version:{cid}")
-                        continue
-                    valid_excerpts.append(str(ev_item.get("excerpt", "")))
-
-            if evidence_by_citation is not None and not c_issues and claim_text:
-                ok, support_issues = verify_claim_against_excerpts(claim_text, valid_excerpts)
-                if not ok:
-                    c_issues.extend(support_issues)
+                ev_item = evidence_by_citation.get(cid)
+                if ev_item is None:
+                    c_issues.append(f"missing_evidence_record:{cid}")
+                    continue
+                if not ev_item.get("is_active_version", True):
+                    c_issues.append(f"claim_cites_outdated_version:{cid}")
+                    continue
+                excerpt_txt = str(ev_item.get("excerpt", ""))
+                # Check each citation individually so bad citations cannot hide behind good ones.
+                if claim_text:
+                    single_ok, single_issues = verify_claim_against_excerpts(
+                        claim_text, [excerpt_txt]
+                    )
+                    if not single_ok:
+                        c_issues.extend(single_issues)
+                valid_excerpts.append(excerpt_txt)
 
         if c_issues:
             issues.extend(c_issues)
+        else:
+            verified_claim_texts.append(_normalize_for_match(span_text or claim_text))
+
         claim_results.append(
             ClaimVerificationDetail(
                 claim=claim_text,
                 citation_ids=tuple(cids),
                 supported=not c_issues,
                 issues=tuple(c_issues),
+                response_span=span_text,
             )
         )
 
+    # Application-enforced coverage: EVERY factual unit must be covered by a verified claim.
+    factual_units = segment_response_units(response_text)
+    covered_count = 0
+    if factual_units and not material_claims:
+        issues.append("missing_claim_coverage")
+    else:
+        for unit in factual_units:
+            norm_unit = _normalize_for_match(unit)
+            unit_covered = any(
+                norm_unit == v_text or (v_text and (norm_unit in v_text or v_text in norm_unit))
+                for v_text in verified_claim_texts
+            )
+            if unit_covered:
+                covered_count += 1
+            else:
+                issues.append(f"uncovered_factual_unit:{norm_unit[:48]}")
+
     return ResponseVerificationResult(
         passed=not issues,
-        issues=tuple(issues),
+        issues=tuple(dict.fromkeys(issues)),
         claim_results=tuple(claim_results),
+        factual_unit_count=len(factual_units),
+        covered_unit_count=covered_count,
     )

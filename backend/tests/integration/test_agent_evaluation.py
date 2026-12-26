@@ -10,6 +10,7 @@ from app.modules.agent.evaluation import (
     evaluate_claim_verification,
     evaluate_classifier_and_risk,
     evaluate_indirect_injection_defense,
+    evaluate_response_claim_coverage,
 )
 
 
@@ -191,3 +192,50 @@ def test_indirect_injection_and_claim_verification_benchmarks() -> None:
     assert claim_metrics.total_cases == 6
     assert claim_metrics.correct_count == 6
     assert claim_metrics.accuracy == 1.0
+
+    cov_metrics = evaluate_response_claim_coverage(
+        [
+            ClaimEvalCase(
+                "cov_ok",
+                "Customers may request a full refund within 30 days.",
+                ["cit:v1:c1"],
+                ev_map,
+                [
+                    {
+                        "claim": "Customers may request a full refund within 30 days.",
+                        "response_span": "Customers may request a full refund within 30 days.",
+                        "citation_ids": ["cit:v1:c1"],
+                    }
+                ],
+                True,
+            ),
+            ClaimEvalCase(
+                "cov_empty_bypass",
+                "We provide free shipping and unlimited support.",
+                ["cit:v1:c1"],
+                ev_map,
+                [],
+                False,
+            ),
+            ClaimEvalCase(
+                "cov_partial",
+                "Customers may request a full refund within 30 days. Free shipping applies.",
+                ["cit:v1:c1"],
+                ev_map,
+                [
+                    {
+                        "claim": "Customers may request a full refund within 30 days.",
+                        "response_span": "Customers may request a full refund within 30 days.",
+                        "citation_ids": ["cit:v1:c1"],
+                    }
+                ],
+                False,
+            ),
+        ]
+    )
+    assert cov_metrics.total_cases == 3
+    assert cov_metrics.correct_cases == 3
+    assert cov_metrics.false_acceptances == 0
+    assert cov_metrics.false_rejections == 0
+    assert cov_metrics.unsupported_blocking_rate == 1.0
+    assert cov_metrics.missing_coverage_detections == 2

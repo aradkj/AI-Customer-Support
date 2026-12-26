@@ -395,6 +395,11 @@ def build_support_agent_graph(
 
         eligible_items = list(state.get("evidence_items") or [])
         evidence_by_citation = {str(i["citation_id"]): dict(i) for i in eligible_items}
+        quarantined_ids = {
+            str(q["citation_id"])
+            for q in (state.get("quarantined_chunks") or [])
+            if q.get("citation_id")
+        }
         available_ids = set(evidence_by_citation.keys())
         ver = verify_generated_response(
             response_text=str(state.get("response_draft") or ""),
@@ -402,6 +407,7 @@ def build_support_agent_graph(
             available_citation_ids=available_ids,
             material_claims=list(state.get("material_claims") or []),
             evidence_by_citation=evidence_by_citation,
+            quarantined_citation_ids=quarantined_ids,
         )
         timings, steps = _timed(state, "verify", t0)
         return {
