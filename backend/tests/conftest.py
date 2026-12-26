@@ -48,12 +48,15 @@ def client(test_settings: Settings) -> Generator[TestClient, None, None]:
         # Clean rows between tests while bypassing RLS for fixture teardown only.
         with engine.begin() as conn:
             conn.execute(text("SELECT set_config('app.rls_bypass', 'true', true)"))
-            conn.execute(
-                text(
-                    "TRUNCATE TABLE audit_events, organization_invitations, "
-                    "organization_memberships, organizations, refresh_tokens, users CASCADE"
-                )
-            )
+            for tbl in (
+                "audit_events",
+                "organization_invitations",
+                "organization_memberships",
+                "organizations",
+                "refresh_tokens",
+                "users",
+            ):
+                conn.execute(text(f"DELETE FROM {tbl}"))
 
     with TestClient(app) as test_client:
         yield test_client

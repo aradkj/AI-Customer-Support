@@ -80,6 +80,8 @@ class OrganizationService:
         allow_redacted_cloud_fallback: bool,
     ) -> Organization:
         normalized_slug = slug.strip().lower()
+        # Global slug uniqueness check runs before the new org ID exists.
+        apply_db_tenant_context(session, org_id="", bypass_rls=True)
         existing = session.execute(
             select(Organization).where(Organization.slug == normalized_slug)
         ).scalar_one_or_none()
