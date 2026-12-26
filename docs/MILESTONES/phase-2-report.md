@@ -5,8 +5,17 @@
 - **Repository**: `https://github.com/aradkj/AI-Customer-Support.git`
 - **Branch**: `main`
 - **Starting commit SHA**: `3da63616568ceed1d709129c9ff2dd831f4197c1`
-- **CI-verified implementation SHA**: Pending push
-- **GitHub Actions CI run**: Pending push
+- **CI-verified implementation SHA**: `9c060fd66824d5f8d620af8e28e85185c226174e`
+- **GitHub Actions CI run**: https://github.com/aradkj/AI-Customer-Support/actions/runs/51958703886 — **`completed / success`**
+  - `Validate Docker Compose`: **success** ([job](https://github.com/aradkj/AI-Customer-Support/actions/runs/51958703886/job/160646794682))
+  - `Backend (Lint, Migrations, Tests)`: **success** ([job](https://github.com/aradkj/AI-Customer-Support/actions/runs/51958703886/job/160646794936))
+  - `PostgreSQL Migrations & RLS Integration Tests`: **success** ([job](https://github.com/aradkj/AI-Customer-Support/actions/runs/51958703886/job/160646794998)) — verified real `pgvector` `<=>` cosine search, multilingual `'simple'` FTS, hybrid RRF, and `FORCE RLS` on all 7 new Phase 2 tables under non-superuser `app_runtime`.
+  - `Frontend (Typecheck & Build)`: **success** ([job](https://github.com/aradkj/AI-Customer-Support/actions/runs/51958703886/job/160646795088))
+
+## Real PostgreSQL RLS Defects Caught & Fixed via CI
+1. `DocumentProcessor.process_job` used `doc.file_extension` instead of the uploaded version's actual extension (`Path(version.storage_key).suffix`), caught by the broken-v2-PDF preservation test.
+2. Bound explicit org-scoped `apply_db_tenant_context` at the start of `DocumentProcessor.process_job` (preventing `StaleDataError` after upload commit cleared transaction-local `app.current_org_id`).
+3. Snapshotted `job_id`, `org_id`, `doc_id`, `version_id`, and `attempts_count` before any flush/rollback in `process_job` and `upload_document`/`upload_new_version` (preventing `ObjectDeletedError` lazy reloads under `FORCE RLS` after rollback).
 
 ## Executive Summary
 Phase 2 delivers the complete organization-scoped Document Management, Knowledge Collection, Versioning, Structure-Aware Chunking, Embedding Abstraction, PostgreSQL `pgvector` + Multilingual FTS Hybrid Retrieval, Reranking, Citation Provenance, Evidence Sufficiency/Conflict Diagnostics, and Repeatable Retrieval Evaluation subsystem—protected by dual-layer tenant isolation (`OrgAccessContext` + PostgreSQL `FORCE ROW LEVEL SECURITY` on all 7 new tables).
