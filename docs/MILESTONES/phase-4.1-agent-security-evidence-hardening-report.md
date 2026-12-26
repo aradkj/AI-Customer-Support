@@ -7,8 +7,8 @@
 - **Branch:** `main`
 - **Starting HEAD:** `38e00ed016fdb6d032b3738a14f872b1fc450100`
 - **Phase 4 Implementation Commit:** `dccb0e31147cf235fa20d9e05324b3985e7877d9`
-- **Implementation SHA:** *(pending commit & push)*
-- **CI Run:** *(pending GitHub Actions verification)*
+- **Implementation SHA:** `5be44ebbd526b0413debab9991346f0ad1b61af2` (initial impl `59539c8c1a23efa1122033cd344733ec0a6775f4` + PG RLS test context fix `5be44eb`)
+- **CI Run:** [`51973504394`](https://github.com/aradkj/AI-Customer-Support/actions/runs/51973504394) — **success (4/4 jobs passed)**
 - **Architecture:** Modular Monolith + single-agent **LangGraph** workflow (no multi-agent orchestration)
 
 ## Original Findings & Root Causes
@@ -57,6 +57,18 @@
 - **Ruff check & format:** `All checks passed!`, `120 files already formatted`
 - **SQLite Alembic round-trip (`0001`–`0005`):** passed
 - **Full SQLite Pytest suite:** `85 passed, 6 skipped, 0 failed` in `19.65s` (**88% total coverage**)
+
+### GitHub Actions CI (`5be44ebbd526b0413debab9991346f0ad1b61af2`)
+Run: [`51973504394`](https://github.com/aradkj/AI-Customer-Support/actions/runs/51973504394) — **completed / success** (91/91 PostgreSQL tests passed under `app_runtime` `NOSUPERUSER NOBYPASSRLS`)
+
+| Job | Job ID | Status | Conclusion |
+| --- | --- | --- | --- |
+| Backend (Lint, Migrations, Tests) | `160693538503` | completed | success |
+| PostgreSQL Migrations & RLS Integration Tests | `160693538849` | completed | success |
+| Frontend (Typecheck & Build) | `160693538825` | completed | success |
+| Validate Docker Compose | `160693538776` | completed | success |
+
+*Note: Initial CI run [`51973319828`](https://github.com/aradkj/AI-Customer-Support/actions/runs/51973319828) on `59539c8` caught a missing `apply_db_tenant_context()` call in the new direct test insert of `test_agent_phase41_hardening.py` (confirming PostgreSQL `FORCE RLS` blocked unscoped inserts); fixed in `5be44eb`.*
 
 ### Deterministic Evaluation Benchmarks
 | Benchmark | Cases | Correct | Incorrect | Accuracy / Rate |
