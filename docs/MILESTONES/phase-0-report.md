@@ -3,7 +3,25 @@
 ## Metadata
 - **Milestone**: Phase 0 — Architecture and Engineering Foundation
 - **Starting commit SHA**: N/A (new repository initialized during Phase 0)
-- **Final commit SHA**: Recorded in `docs/ROADMAP.md` and final response (updated after commit)
+- **Initial Phase 0 commit SHA**: `c1dbadb4ebfbe49c8f093cb2581c5294c2d6cdb3`
+- **GitHub repository URL**: Blocked (not yet provided; `<INSERT_GITHUB_REPOSITORY_URL>` placeholder received)
+- **Push verification**: Not pushed (no remote configured)
+- **GitHub Actions CI result**: Not run (blocked until remote is configured and pushed)
+
+## Quality Review & Hardening Fixes
+- **`docker-compose.yml`**:
+  - Moved `VITE_API_BASE_URL` on `frontend` from runtime `environment:` to `build.args:` so Vite embeds it at build time.
+  - Added `extra_hosts: ["host.docker.internal:host-gateway"]` on `backend` so Linux Docker can reach host Ollama.
+  - Added explicit `support_net` bridge network across all services and gated `frontend` on `backend` `service_healthy`.
+- **`backend/app/core/errors.py`**:
+  - Wrapped `exc.errors()` with `fastapi.encoders.jsonable_encoder` in `handle_validation_error` and switched to `HTTP_422_UNPROCESSABLE_CONTENT`.
+  - Added unit tests for standardized 422 validation errors and 500 error responses without leaking internal messages.
+- **`.github/workflows/ci.yml`**:
+  - Switched frontend install from `npm install` to `npm ci` for lockfile-reproducible CI builds.
+
+## Infrastructure Validation Status
+- **Static validation**: `docker-compose.yml` and `.github/workflows/ci.yml` validated with PyYAML parser (`YAML OK`) and manual review of healthchecks, dependencies, volumes, networks, env handling, and optional `local-ai` Ollama profile.
+- **Runtime validation**: **Not performed locally** (`docker` is not installed in this environment). Full `docker compose config -q` and container runtime checks remain pending CI / Docker-enabled host.
 
 ## Implemented Features
 - Modular monolith repository structure separating `backend/`, `frontend/`, `docs/`, and `.github/workflows/`.
@@ -31,8 +49,8 @@
 - **Backend Ruff lint**: Passed (`app`, `tests`, `alembic/env.py` — 0 issues after import sort fix).
 - **Backend Ruff format**: Passed (28 files already formatted).
 - **Alembic round-trip (SQLite)**: Passed (`upgrade head`, `downgrade base`, `upgrade head`).
-- **Backend Pytest**: 11 passed, 0 failed, 1 Starlette deprecation warning (`httpx` vs `httpx2`).
-- **Coverage**: 89% total across `backend/app` (264 statements, 29 missed).
+- **Backend Pytest**: 13 passed, 0 failed, 1 Starlette deprecation warning (`httpx` vs `httpx2`).
+- **Coverage**: 90% total across `backend/app` (265 statements, 27 missed).
 - **Frontend Typecheck (`tsc --noEmit`)**: Passed (0 errors).
 - **Frontend Production Build (`vite build`)**: Passed (built `dist/` cleanly in 339ms).
 
