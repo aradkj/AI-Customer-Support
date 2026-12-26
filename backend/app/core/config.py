@@ -1,0 +1,96 @@
+"""Application settings loaded from environment variables."""
+
+from functools import lru_cache
+from typing import Literal
+
+from pydantic import Field, field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    """Typed, validated runtime configuration.
+
+    No secrets are hardcoded for production use; override via environment variables.
+    """
+
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+        case_sensitive=False,
+    )
+
+    # Application
+    app_name: str = "AI Customer Support Platform"
+    app_env: Literal["development", "testing", "staging", "production"] = "development"
+    debug: bool = False
+    api_v1_prefix: str = "/api/v1"
+    log_level: str = "INFO"
+    log_format: Literal["json", "text"] = "json"
+
+    # Security
+    secret_key: str = Field(
+        default="dev-only-insecure-secret-key-change-before-production",
+        min_length=16,
+    )
+    access_token_expire_minutes: int = Field(default=60, ge=5, le=1440)
+    allowed_origins: str = "http://localhost:5173,http://localhost:3000"
+
+    # Database
+    database_url: str = "sqlite:///./data/support_platform_dev.db"
+    database_echo: bool = False
+
+    # Redis
+    redis_url: str = "redis://localhost:6379/0"
+
+    # AI Providers
+    ollama_base_url: str = "http://localhost:11434"
+    default_local_model: str = "llama3.2"
+    openai_api_key: str = ""
+    anthropic_api_key: str = ""
+    gemini_api_key: str = ""
+    allow_cloud_fallback_default: bool = False
+
+    # Storage
+    document_storage_path: str = "./data/uploads"
+    max_upload_size_mb: int = Field(default=25, ge=1, le=200)
+
+    @field_validator("log_level")
+    @classmethod
+    def normalize_log_level(cls, value: str) -> str:
+        normalized = value.upper().strip()
+        allowed = {"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"}
+        if normalized not in allowed:
+            raise ValueError(f"log_level must be one of {sorted(allowed)}")
+        return normalized
+
+    @field_validator("api_v1_prefix")
+    @classmethod
+    def ensure_leading_slash(cls, value: str) -> str:
+        cleaned = value.strip().rstrip("/")
+        if not cleaned.startswith("/"):
+            cleaned = f"/{cleaned}"
+        return cleaned
+
+    @property
+    def cors_origins(self) -> list[str]:
+        return [origin.strip() for origin in self.allowed_origins.split(",") if origin.strip()]
+
+    @property
+    def is_production(self) -> bool:
+        return self.app_env == "production"
+
+    def validate_production_safety(self) -> None:
+        """Fail fast if unsafe defaults are used in production."""
+        if self.is_production and self.secret_key.startswith("dev-only-"):
+            raise ValueError("SECRET_KEY must be set to a strong secret in production.")
+        if self.is_production and self.debug:
+            raise ValueError("DEBUG must be false in production.")
+
+
+@lru_cache
+def get_settings() -> Settings:
+    """Return cached settings instance."""
+    settings = Settings()
+    settings.validate_production_safety()
+    return settings

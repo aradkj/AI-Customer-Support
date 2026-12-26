@@ -1,0 +1,104 @@
+"""FastAPI application factory and entrypoint."""
+
+import logging
+import time
+import uuid
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, Request, Response
+from fastapi.middleware.cors import CORSMiddleware
+
+from app import __version__
+from app.api.v1.router import api_v1_router
+from app.core.config import Settings, get_settings
+from app.core.database import build_engine, build_session_factory
+from app.core.errors import register_exception_handlers
+from app.core.logging import configure_logging, request_id_ctx
+
+logger = logging.getLogger(__name__)
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    """Build and configure the FastAPI application instance."""
+    resolved_settings = settings or get_settings()
+    resolved_settings.validate_production_safety()
+    configure_logging(level=resolved_settings.log_level, log_format=resolved_settings.log_format)
+
+    engine = build_engine(resolved_settings)
+    session_factory = build_session_factory(engine)
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        logger.info(
+            "Starting application",
+            extra={"app_env": resolved_settings.app_env, "version": __version__},
+        )
+        try:
+            yield
+        finally:
+            engine.dispose()
+            logger.info("Application shutdown complete")
+
+    app = FastAPI(
+        title=resolved_settings.app_name,
+        version=__version__,
+        debug=resolved_settings.debug,
+        openapi_url=f"{resolved_settings.api_v1_prefix}/openapi.json",
+        docs_url=f"{resolved_settings.api_v1_prefix}/docs",
+        redoc_url=f"{resolved_settings.api_v1_prefix}/redoc",
+        lifespan=lifespan,
+    )
+
+    app.state.settings = resolved_settings
+    app.state.engine = engine
+    app.state.session_factory = session_factory
+
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=resolved_settings.cors_origins,
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
+    @app.middleware("http")
+    async def request_context_middleware(
+        request: Request, call_next: Callable[[Request], Awaitable[Response]]
+    ) -> Response:
+        req_id = request.headers.get("X-Request-ID") or str(uuid.uuid4())
+        token = request_id_ctx.set(req_id)
+        start = time.perf_counter()
+        try:
+            response = await call_next(request)
+            duration_ms = round((time.perf_counter() - start) * 1000, 2)
+            response.headers["X-Request-ID"] = req_id
+            logger.info(
+                "HTTP request handled",
+                extra={
+                    "method": request.method,
+                    "path": request.url.path,
+                    "status_code": response.status_code,
+                    "duration_ms": duration_ms,
+                },
+            )
+            return response
+        finally:
+            request_id_ctx.reset(token)
+
+    register_exception_handlers(app)
+    app.include_router(api_v1_router, prefix=resolved_settings.api_v1_prefix)
+
+    @app.get("/", tags=["meta"])
+    async def root() -> dict[str, str]:
+        return {
+            "service": resolved_settings.app_name,
+            "version": __version__,
+            "environment": resolved_settings.app_env,
+            "docs": f"{resolved_settings.api_v1_prefix}/docs",
+        }
+
+    return app
+
+
+app = create_app()
