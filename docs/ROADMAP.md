@@ -2,7 +2,7 @@
 
 | Phase | Milestone | Status | Commit SHA | Notes |
 | --- | --- | --- | --- | --- |
-| Phase 0 | Architecture and Engineering Foundation | Pending Remote Push & CI | `c1dbadb` (+ hardening) | Backend/frontend scaffold, Alembic, Docker Compose, CI, ADRs, 13 tests (90% cov). Blocked on real GitHub repository URL for push & CI verification. |
+| Phase 0 | Architecture and Engineering Foundation | Closed (CI Passed) | `a09f7f8` | Pushed to GitHub (`main`). CI run `51953068646` passed (Backend lint/migrations/tests, Frontend typecheck/build, Docker Compose validate). |
 | Phase 1 | Core Backend and Organization Management | Next | — | Auth, RBAC, multi-tenant orgs, data-transfer policies, audit logging, isolation tests |
 | Phase 2 | Document Management and RAG Engine | Pending | — | Upload, parsing, versioning, chunking, hybrid retrieval, citations, sufficiency checks |
 | Phase 3 | Hybrid AI Provider Infrastructure | Pending | — | Unified interface, Ollama, cloud adapters, routing, retries, policy enforcement, usage tracking |
