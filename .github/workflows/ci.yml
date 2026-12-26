@@ -105,7 +105,16 @@ jobs:
         env:
           DATABASE_URL: postgresql+psycopg://app_runtime:app_runtime@localhost:5432/support_platform_test
           TEST_DATABASE_URL: postgresql+psycopg://app_runtime:app_runtime@localhost:5432/support_platform_test
-        run: pytest -rs
+        run: |
+          set +e
+          pytest -rs --tb=short > pytest_pg.log 2>&1
+          code=$?
+          cat pytest_pg.log
+          if [ $code -ne 0 ]; then
+            summary=$(tail -n 30 pytest_pg.log | sed ':a;N;$!ba;s/\n/%0A/g')
+            echo "::error title=PostgreSQL Pytest Failure::${summary}"
+          fi
+          exit $code
 
   frontend:
     name: Frontend (Typecheck & Build)
