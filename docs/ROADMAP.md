@@ -4,7 +4,7 @@
 | --- | --- | --- | --- | --- |
 | Phase 0 | Architecture and Engineering Foundation | Closed (CI Passed) | `a09f7f8` | Pushed to GitHub (`main`). CI run `51953068646` passed (Backend lint/migrations/tests, Frontend typecheck/build, Docker Compose validate). |
 | Phase 1 | Core Backend and Organization Management | Closed (CI Passed) | `11e0f6c` | Auth (scrypt/JWT/rotating refresh+replay), RBAC, orgs, memberships, ownership transfer, hashed invitations, data-transfer policies, audit logging, PostgreSQL `FORCE RLS` verified on `pgvector:pg16` non-superuser role. CI run `51955405737` passed (4/4 jobs, 93% cov). |
-| Phase 1.1 | Atomic Refresh Token Rotation Hardening | Pending CI Verification | Pending push | Conditional atomic UPDATE (`revoked_at IS NULL AND expires_at > now`) for single-use rotation, concurrent replay family revocation, synchronized PostgreSQL concurrency tests. |
+| Phase 1.1 | Atomic Refresh Token Rotation Hardening | Closed (CI Passed) | `ae9a3db` | Conditional atomic UPDATE (`revoked_at IS NULL AND expires_at > now`), concurrent replay family revocation, synchronized PostgreSQL concurrency tests. CI run `51956720074` passed (4/4 jobs, 93% cov). |
 | Phase 2 | Document Management and RAG Engine | Next | — | Upload, parsing, versioning, chunking, hybrid retrieval, citations, sufficiency checks |
 | Phase 3 | Hybrid AI Provider Infrastructure | Pending | — | Unified interface, Ollama, cloud adapters, routing, retries, policy enforcement, usage tracking |
 | Phase 4 | Intelligent Support Agent | Pending | — | LangGraph single-agent workflow, intent/risk, prompt-injection defense, evidence verification |
