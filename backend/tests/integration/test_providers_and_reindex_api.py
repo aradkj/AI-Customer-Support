@@ -100,6 +100,10 @@ def test_org_ai_config_route_preview_usage_isolation_and_reindex(client: TestCli
     )
     assert ok.status_code == 200
 
+    # Register deterministic healthy local provider so routing test is host-independent
+    registry = client.app.state.provider_registry  # type: ignore[attr-defined]
+    registry.register(_MockLocalEmbedProvider(), enabled=True)
+
     # Route preview returns explainable decision without prompt content
     preview = client.post(
         f"/api/v1/organizations/{org_a_id}/ai/route-preview",
@@ -134,9 +138,6 @@ def test_org_ai_config_route_preview_usage_isolation_and_reindex(client: TestCli
         files={"file": ("kb.md", b"# FAQ\n\nSupport hours are Monday to Friday.", "text/markdown")},
     )
     assert up.status_code == 201
-
-    registry = client.app.state.provider_registry  # type: ignore[attr-defined]
-    registry.register(_MockLocalEmbedProvider(), enabled=True)
 
     status_before = client.get(
         f"/api/v1/organizations/{org_a_id}/ai/embedding-status",
