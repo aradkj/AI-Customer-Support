@@ -61,6 +61,11 @@ Endpoints:
 Supported upload formats: `.pdf`, `.docx`, `.html`/`.htm`, `.md`, `.txt` (validated by size, extension, filename normalization, and magic-byte/binary checks).
 Live embeddings use `EMBEDDING_PROVIDER=ollama` with a dedicated embedding model (e.g., `ollama pull nomic-embed-text`).
 
+### Phase 3 API Overview (Hybrid AI Providers, Routing & Usage)
+- **Platform Admin (platform_admin only)**: `GET /api/v1/admin/providers`, `POST .../providers/{id}/health`, `GET .../providers/models`, `POST .../providers/{id}/discover`
+- **Org AI Config & Routing**: `GET/PUT /api/v1/organizations/{org_id}/ai/config`, `POST .../ai/route-preview`
+- **Usage & Reindexing**: `GET /api/v1/organizations/{org_id}/ai/usage`, `GET .../ai/embedding-status`, `POST .../ai/reindex`, `GET .../ai/reindex-jobs`
+
 ### Frontend
 
 ```bash

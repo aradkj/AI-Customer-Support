@@ -30,6 +30,10 @@ class Permission(StrEnum):
     DOCUMENT_MANAGE = "document:manage"
     DOCUMENT_DELETE = "document:delete"
     RETRIEVAL_QUERY = "retrieval:query"
+    AI_CONFIG_READ = "ai_config:read"
+    AI_CONFIG_UPDATE = "ai_config:update"
+    AI_USAGE_READ = "ai_usage:read"
+    AI_REINDEX = "ai:reindex"
 
 
 ROLE_RANK: dict[OrgRole, int] = {
@@ -72,6 +76,8 @@ ROLE_PERMISSIONS: dict[OrgRole, frozenset[Permission]] = {
             Permission.DOCUMENT_READ,
             Permission.DOCUMENT_UPLOAD,
             Permission.RETRIEVAL_QUERY,
+            Permission.AI_CONFIG_READ,
+            Permission.AI_USAGE_READ,
         }
     ),
     OrgRole.ORG_ADMIN: frozenset(
@@ -95,6 +101,10 @@ ROLE_PERMISSIONS: dict[OrgRole, frozenset[Permission]] = {
             Permission.DOCUMENT_MANAGE,
             Permission.DOCUMENT_DELETE,
             Permission.RETRIEVAL_QUERY,
+            Permission.AI_CONFIG_READ,
+            Permission.AI_CONFIG_UPDATE,
+            Permission.AI_USAGE_READ,
+            Permission.AI_REINDEX,
         }
     ),
     OrgRole.OWNER: frozenset(
@@ -121,6 +131,10 @@ ROLE_PERMISSIONS: dict[OrgRole, frozenset[Permission]] = {
             Permission.DOCUMENT_MANAGE,
             Permission.DOCUMENT_DELETE,
             Permission.RETRIEVAL_QUERY,
+            Permission.AI_CONFIG_READ,
+            Permission.AI_CONFIG_UPDATE,
+            Permission.AI_USAGE_READ,
+            Permission.AI_REINDEX,
         }
     ),
 }

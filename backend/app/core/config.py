@@ -48,13 +48,20 @@ class Settings(BaseSettings):
     # Redis
     redis_url: str = "redis://localhost:6379/0"
 
-    # AI Providers
+    # AI Providers (Phase 3)
     ollama_base_url: str = "http://localhost:11434"
     default_local_model: str = "llama3.2"
     openai_api_key: str = ""
+    openai_base_url: str = "https://api.openai.com"
+    openai_default_model: str = "gpt-4o-mini"
+    openai_embedding_model: str = "text-embedding-3-small"
+    openai_embedding_dimensions: int = Field(default=1536, ge=1, le=4096)
     anthropic_api_key: str = ""
     gemini_api_key: str = ""
     allow_cloud_fallback_default: bool = False
+    provider_timeout_seconds: float = Field(default=30.0, ge=1.0, le=300.0)
+    provider_max_retries: int = Field(default=2, ge=0, le=5)
+    provider_health_ttl_seconds: int = Field(default=60, ge=5, le=3600)
 
     # Storage
     document_storage_path: str = "./data/uploads"

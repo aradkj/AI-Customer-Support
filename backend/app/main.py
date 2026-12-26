@@ -10,6 +10,9 @@ from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 
 from app import __version__
+from app.ai.adapters.ollama import OllamaProvider
+from app.ai.adapters.openai_compatible import OpenAICompatibleProvider
+from app.ai.contracts import ModelDescriptor
 from app.ai.embeddings import (
     EmbeddingProvider,
     OllamaEmbeddingProvider,
@@ -21,7 +24,9 @@ from app.core.database import build_engine, build_session_factory
 from app.core.errors import register_exception_handlers
 from app.core.logging import configure_logging, request_id_ctx
 from app.core.rate_limit import InMemoryRateLimiter
+from app.core.types import AICapability, ProviderLocality
 from app.infrastructure.storage import LocalFilesystemStorage, StorageBackend
+from app.modules.providers.registry import ProviderRegistry
 
 logger = logging.getLogger(__name__)
 
@@ -39,11 +44,78 @@ def _build_default_embedder(settings: Settings) -> EmbeddingProvider:
     )
 
 
+def _build_default_registry(settings: Settings) -> ProviderRegistry:
+    registry = ProviderRegistry(health_ttl_seconds=settings.provider_health_ttl_seconds)
+    ollama = OllamaProvider(
+        base_url=settings.ollama_base_url,
+        default_chat_model=settings.default_local_model,
+        default_embedding_model=settings.embedding_model,
+        default_embedding_dimensions=settings.embedding_dimensions,
+        timeout_seconds=settings.provider_timeout_seconds,
+    )
+    registry.register(
+        ollama,
+        enabled=True,
+        configured_models=[
+            ModelDescriptor(
+                provider_id="ollama",
+                model_id=settings.default_local_model,
+                display_name=settings.default_local_model,
+                locality=ProviderLocality.LOCAL,
+                capabilities=frozenset({AICapability.CHAT}),
+                input_cost_per_1k_tokens=0.0,
+                output_cost_per_1k_tokens=0.0,
+            ),
+            ModelDescriptor(
+                provider_id="ollama",
+                model_id=settings.embedding_model,
+                display_name=settings.embedding_model,
+                locality=ProviderLocality.LOCAL,
+                capabilities=frozenset({AICapability.EMBEDDING}),
+                embedding_dimensions=settings.embedding_dimensions,
+                input_cost_per_1k_tokens=0.0,
+                output_cost_per_1k_tokens=0.0,
+            ),
+        ],
+    )
+    openai = OpenAICompatibleProvider(
+        base_url=settings.openai_base_url,
+        api_key=settings.openai_api_key,
+        default_chat_model=settings.openai_default_model,
+        default_embedding_model=settings.openai_embedding_model,
+        default_embedding_dimensions=settings.openai_embedding_dimensions,
+        timeout_seconds=settings.provider_timeout_seconds,
+    )
+    registry.register(
+        openai,
+        enabled=openai.configured,
+        configured_models=[
+            ModelDescriptor(
+                provider_id="openai",
+                model_id=settings.openai_default_model,
+                display_name=settings.openai_default_model,
+                locality=ProviderLocality.CLOUD,
+                capabilities=frozenset({AICapability.CHAT}),
+            ),
+            ModelDescriptor(
+                provider_id="openai",
+                model_id=settings.openai_embedding_model,
+                display_name=settings.openai_embedding_model,
+                locality=ProviderLocality.CLOUD,
+                capabilities=frozenset({AICapability.EMBEDDING}),
+                embedding_dimensions=settings.openai_embedding_dimensions,
+            ),
+        ],
+    )
+    return registry
+
+
 def create_app(
     settings: Settings | None = None,
     *,
     storage: StorageBackend | None = None,
     embedding_provider: EmbeddingProvider | None = None,
+    provider_registry: ProviderRegistry | None = None,
 ) -> FastAPI:
     """Build and configure the FastAPI application instance."""
     resolved_settings = settings or get_settings()
@@ -81,6 +153,7 @@ def create_app(
     app.state.rate_limiter = InMemoryRateLimiter()
     app.state.storage = storage or LocalFilesystemStorage(resolved_settings.document_storage_path)
     app.state.embedding_provider = embedding_provider or _build_default_embedder(resolved_settings)
+    app.state.provider_registry = provider_registry or _build_default_registry(resolved_settings)
 
     app.add_middleware(
         CORSMiddleware,

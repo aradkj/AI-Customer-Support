@@ -146,3 +146,61 @@ class RetrievalSource(StrEnum):
     SEMANTIC = "semantic"
     LEXICAL = "lexical"
     BOTH = "both"
+
+
+class DataClassification(StrEnum):
+    """Sensitivity classification evaluated by hybrid privacy-aware model routing."""
+
+    PUBLIC = "public"
+    INTERNAL = "internal"
+    CONFIDENTIAL = "confidential"
+    RESTRICTED = "restricted"
+
+
+class ProviderLocality(StrEnum):
+    """Whether an AI provider executes inside local trust boundaries or external cloud."""
+
+    LOCAL = "local"
+    CLOUD = "cloud"
+
+
+class AICapability(StrEnum):
+    """Explicit provider/model capabilities (never inferred from model names)."""
+
+    CHAT = "chat"
+    STREAMING_CHAT = "streaming_chat"
+    EMBEDDING = "embedding"
+    MODEL_DISCOVERY = "model_discovery"
+
+
+class ProviderErrorKind(StrEnum):
+    """Normalized failure classification across local and cloud AI providers."""
+
+    UNAVAILABLE = "unavailable"
+    TIMEOUT = "timeout"
+    RATE_LIMIT = "rate_limit"
+    AUTH_FAILURE = "auth_failure"
+    INVALID_REQUEST = "invalid_request"
+    MODEL_NOT_FOUND = "model_not_found"
+    CAPABILITY_UNSUPPORTED = "capability_unsupported"
+    CONTEXT_LENGTH_EXCEEDED = "context_length_exceeded"
+    INVALID_RESPONSE = "invalid_response"
+    POLICY_REJECTED = "policy_rejected"
+
+
+class ProviderHealthState(StrEnum):
+    """Cached operational health state of a provider."""
+
+    HEALTHY = "healthy"
+    DEGRADED = "degraded"
+    UNHEALTHY = "unhealthy"
+    UNKNOWN = "unknown"
+
+
+class ReindexStatus(StrEnum):
+    """Lifecycle status for a controlled embedding reindex job."""
+
+    PENDING = "pending"
+    RUNNING = "running"
+    SUCCEEDED = "succeeded"
+    FAILED = "failed"

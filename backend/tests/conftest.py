@@ -18,6 +18,7 @@ from app.modules.auth import models as _auth_models  # noqa: F401
 from app.modules.documents import models as _doc_models  # noqa: F401
 from app.modules.knowledge import models as _knowledge_models  # noqa: F401
 from app.modules.organizations import models as _org_models  # noqa: F401
+from app.modules.providers import models as _provider_models  # noqa: F401
 
 
 @pytest.fixture
@@ -55,6 +56,9 @@ def client(test_settings: Settings) -> Generator[TestClient, None, None]:
         with engine.begin() as conn:
             conn.execute(text("SELECT set_config('app.rls_bypass', 'true', true)"))
             for tbl in (
+                "embedding_reindex_jobs",
+                "ai_usage_events",
+                "organization_ai_configs",
                 "chunk_embeddings",
                 "document_chunks",
                 "collection_documents",

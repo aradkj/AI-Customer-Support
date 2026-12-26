@@ -29,10 +29,10 @@ jobs:
           pip install ".[dev]"
 
       - name: Run Ruff lint
-        run: ruff check app tests alembic/env.py alembic/versions/0002_phase1_core_tenant_auth.py alembic/versions/0003_phase2_documents_knowledge_rag.py
+        run: ruff check app tests alembic/env.py alembic/versions/0002_phase1_core_tenant_auth.py alembic/versions/0003_phase2_documents_knowledge_rag.py alembic/versions/0004_phase3_providers_routing_usage.py
 
       - name: Check formatting
-        run: ruff format --check app tests alembic/env.py alembic/versions/0002_phase1_core_tenant_auth.py alembic/versions/0003_phase2_documents_knowledge_rag.py
+        run: ruff format --check app tests alembic/env.py alembic/versions/0002_phase1_core_tenant_auth.py alembic/versions/0003_phase2_documents_knowledge_rag.py alembic/versions/0004_phase3_providers_routing_usage.py
 
       - name: Verify Alembic migrations (SQLite)
         env:
