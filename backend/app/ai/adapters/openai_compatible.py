@@ -63,10 +63,17 @@ class OpenAICompatibleProvider:
         default_embedding_dimensions: int = 1536,
         timeout_seconds: float = 30.0,
         allow_private_host: bool = False,
+        resolve_dns: bool = False,
+        allowed_hostnames: frozenset[str] | None = None,
     ) -> None:
         self.provider_id = provider_id
         self.display_name = display_name
-        self._base_url = validate_provider_base_url(base_url, allow_private_host=allow_private_host)
+        self._base_url = validate_provider_base_url(
+            base_url,
+            allow_private_host=allow_private_host,
+            resolve_dns=resolve_dns,
+            allowed_hostnames=allowed_hostnames,
+        )
         self._api_key = api_key.strip()
         self._default_chat_model = default_chat_model
         self._default_embedding_model = default_embedding_model

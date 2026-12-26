@@ -1,6 +1,7 @@
 """Vendor-neutral AI provider contracts, typed DTOs, and URL safety validation."""
 
 import ipaddress
+import socket
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Literal, Protocol
@@ -36,8 +37,35 @@ class ProviderError(AppError):
         self.retryable = kind in _RETRYABLE_ERROR_KINDS
 
 
-def validate_provider_base_url(url: str, *, allow_private_host: bool = False) -> str:
-    """Validate provider base URL to prevent SSRF via untrusted endpoints."""
+def _is_prohibited_cloud_ip(
+    ip: ipaddress.IPv4Address | ipaddress.IPv6Address,
+) -> bool:
+    """Return True if an IP (including IPv4-mapped IPv6) is non-public/internal."""
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        return _is_prohibited_cloud_ip(ip.ipv4_mapped)
+    return (
+        ip.is_private
+        or ip.is_loopback
+        or ip.is_link_local
+        or ip.is_reserved
+        or ip.is_multicast
+        or ip.is_unspecified
+    )
+
+
+def validate_provider_base_url(
+    url: str,
+    *,
+    allow_private_host: bool = False,
+    resolve_dns: bool = False,
+    allowed_hostnames: frozenset[str] | None = None,
+) -> str:
+    """Validate provider base URL to mitigate SSRF via untrusted endpoints.
+
+    Note: A preflight DNS lookup reduces exposure to hostnames resolving to internal IPs
+    but does not by itself eliminate DNS-rebinding/TOCTOU risks at connect time. Prefer
+    platform-controlled configuration or an explicit ``allowed_hostnames`` allowlist.
+    """
     cleaned = url.strip().rstrip("/")
     parsed = urlparse(cleaned)
     if parsed.scheme not in {"http", "https"} or not parsed.hostname:
@@ -46,16 +74,51 @@ def validate_provider_base_url(url: str, *, allow_private_host: bool = False) ->
         raise ValidationAppError("Provider base URL must not embed credentials.")
     if not allow_private_host:
         host = parsed.hostname.lower()
+        if allowed_hostnames is not None and host not in {h.lower() for h in allowed_hostnames}:
+            raise ValidationAppError(
+                "Cloud provider hostname is not in the allowed hostnames policy."
+            )
         if host in {"localhost", "127.0.0.1", "::1"} or host.endswith(".local"):
             raise ValidationAppError("Cloud provider base URL must not target local addresses.")
+        is_literal_ip = False
         try:
             ip = ipaddress.ip_address(host)
-            if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved:
+            is_literal_ip = True
+            if _is_prohibited_cloud_ip(ip):
                 raise ValidationAppError(
                     "Cloud provider base URL must not target private/internal IP ranges."
                 )
         except ValueError:
             pass
+
+        if not is_literal_ip and resolve_dns:
+            port = parsed.port or (443 if parsed.scheme == "https" else 80)
+            try:
+                addr_infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+            except socket.gaierror as exc:
+                raise ValidationAppError(
+                    "Cloud provider hostname could not be resolved.",
+                    code="invalid_provider_host",
+                ) from exc
+            if not addr_infos:
+                raise ValidationAppError(
+                    "Cloud provider hostname resolved to no addresses.",
+                    code="invalid_provider_host",
+                )
+            for info in addr_infos:
+                raw_ip = info[4][0]
+                try:
+                    resolved_ip = ipaddress.ip_address(raw_ip)
+                except ValueError as exc:
+                    raise ValidationAppError(
+                        "Cloud provider hostname resolved to an invalid IP address.",
+                        code="invalid_provider_host",
+                    ) from exc
+                if _is_prohibited_cloud_ip(resolved_ip):
+                    raise ValidationAppError(
+                        "Cloud provider hostname resolves to a prohibited internal IP address.",
+                        code="ssrf_blocked",
+                    )
     return cleaned
 
 

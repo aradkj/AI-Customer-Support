@@ -130,7 +130,7 @@ class ReindexRequest(BaseModel):
     target_provider: str = Field(min_length=1, max_length=64)
     target_model: str = Field(min_length=1, max_length=120)
     target_dimensions: int = Field(ge=1, le=4096)
-    classification: DataClassification | None = DataClassification.INTERNAL
+    classification: DataClassification | None = None
 
 
 class ReindexJobResponse(BaseModel):
