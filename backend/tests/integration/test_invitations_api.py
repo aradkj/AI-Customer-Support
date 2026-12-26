@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.tenant import apply_db_tenant_context
 from app.modules.organizations.models import OrganizationInvitation
 from tests.conftest import auth_headers, create_org, register_and_login
 
@@ -42,7 +43,8 @@ def test_invitation_lifecycle_and_security_checks(client: TestClient, db_session
     inv_id = payload["invitation"]["id"]
     assert payload["email_sent"] is False  # honest fallback when provider unconfigured
 
-    # Token is stored hashed, never raw
+    # Token is stored hashed, never raw (bind org tenant context for PostgreSQL RLS).
+    apply_db_tenant_context(db_session, org_id=org_id, bypass_rls=False)
     row = db_session.execute(
         select(OrganizationInvitation).where(OrganizationInvitation.id == inv_id)
     ).scalar_one()
@@ -99,6 +101,7 @@ def test_invitation_lifecycle_and_security_checks(client: TestClient, db_session
         headers=auth_headers(owner_tok),
         json={"email": "stranger@inv.example.com", "role": "viewer"},
     ).json()
+    apply_db_tenant_context(db_session, org_id=org_id, bypass_rls=False)
     inv3 = db_session.execute(
         select(OrganizationInvitation).where(OrganizationInvitation.id == third["invitation"]["id"])
     ).scalar_one()
