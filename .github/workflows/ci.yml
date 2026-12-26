@@ -43,7 +43,16 @@ jobs:
           alembic upgrade head
 
       - name: Run Pytest with coverage (SQLite)
-        run: pytest --cov=app --cov-report=term-missing
+        run: |
+          set +e
+          pytest --cov=app --cov-report=term-missing --tb=short > pytest_sqlite.log 2>&1
+          code=$?
+          cat pytest_sqlite.log
+          if [ $code -ne 0 ]; then
+            summary=$(tail -n 30 pytest_sqlite.log | sed ':a;N;$!ba;s/\n/%0A/g')
+            echo "::error title=SQLite Pytest Failure::${summary}"
+          fi
+          exit $code
 
   postgres-integration:
     name: PostgreSQL Migrations & RLS Integration Tests

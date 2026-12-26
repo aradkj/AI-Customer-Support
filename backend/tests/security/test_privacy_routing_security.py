@@ -14,6 +14,7 @@ from app.ai.contracts import (
     ProviderHealth,
     UsageMetadata,
 )
+from app.core.tenant import apply_db_tenant_context
 from app.core.types import (
     AICapability,
     DataClassification,
@@ -113,6 +114,7 @@ def test_local_only_never_routes_or_falls_back_to_cloud(db_session: Session) -> 
         data_transfer_policy=DataTransferPolicy.LOCAL_ONLY.value,
         settings_json={},
     )
+    apply_db_tenant_context(db_session, org_id=org.id, bypass_rls=False)
     db_session.add(org)
     db_session.commit()
 
@@ -218,6 +220,7 @@ def test_cloud_allowed_fallback_works_and_records_cost_when_priced(db_session: S
         data_transfer_policy=DataTransferPolicy.CLOUD_ALLOWED.value,
         settings_json={},
     )
+    apply_db_tenant_context(db_session, org_id=org.id, bypass_rls=False)
     db_session.add(org)
     db_session.commit()
 
