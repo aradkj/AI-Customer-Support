@@ -66,6 +66,12 @@ Live embeddings use `EMBEDDING_PROVIDER=ollama` with a dedicated embedding model
 - **Org AI Config & Routing**: `GET/PUT /api/v1/organizations/{org_id}/ai/config`, `POST .../ai/route-preview`
 - **Usage & Reindexing**: `GET /api/v1/organizations/{org_id}/ai/usage`, `GET .../ai/embedding-status`, `POST .../ai/reindex`, `GET .../ai/reindex-jobs`
 
+### Phase 4 API Overview (Intelligent Support Agent)
+- **Conversations & Messages**: `POST/GET /api/v1/organizations/{org_id}/conversations`, `GET .../{conversation_id}`, `GET/POST .../{conversation_id}/messages`
+- **Agent Execution Trace**: `GET /api/v1/organizations/{org_id}/conversations/{conversation_id}/executions`
+
+Single-agent **LangGraph** workflow with multilingual (EN/FA) intent/language/risk classification, prompt-injection defense, organization-scoped Phase 2 RAG retrieval, evidence sufficiency/contradiction/staleness verification, privacy-enforced Phase 3 provider routing, citation & action-claim verification, safe abstention/clarification, and human-handoff recommendation.
+
 ### Frontend
 
 ```bash

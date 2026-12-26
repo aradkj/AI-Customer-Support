@@ -82,6 +82,12 @@ class Settings(BaseSettings):
     rag_min_score_threshold: float = Field(default=0.01, ge=0.0, le=1.0)
     processing_max_attempts: int = Field(default=3, ge=1, le=10)
 
+    # Support Agent (Phase 4)
+    agent_max_history_messages: int = Field(default=10, ge=1, le=50)
+    agent_max_history_chars: int = Field(default=6000, ge=500, le=50000)
+    agent_max_excerpt_chars: int = Field(default=1200, ge=200, le=4000)
+    agent_max_graph_steps: int = Field(default=20, ge=5, le=50)
+
     @field_validator("log_level")
     @classmethod
     def normalize_log_level(cls, value: str) -> str:

@@ -1,0 +1,222 @@
+"""SupportAgentService orchestrating authz, bounded memory, LangGraph, persistence & audit."""
+
+import time
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.core.config import Settings
+from app.core.errors import NotFoundError
+from app.core.logging import request_id_ctx
+from app.core.tenant import apply_db_tenant_context
+from app.core.types import AuditOutcome, ConversationStatus, MessageRole
+from app.modules.agent.graph import build_support_agent_graph
+from app.modules.agent.models import AgentExecution, Conversation, ConversationMessage
+from app.modules.agent.state import AgentState
+from app.modules.audit.service import AuditService
+from app.modules.auth.models import User
+from app.modules.knowledge.retrieval import HybridRetrievalService
+from app.modules.organizations.models import Organization
+from app.modules.providers.router_service import ModelRouterService, get_or_default_ai_config
+
+
+class SupportAgentService:
+    """Executes the single-agent LangGraph workflow with strict tenant isolation."""
+
+    def __init__(
+        self,
+        *,
+        settings: Settings,
+        retrieval_service: HybridRetrievalService,
+        router_service: ModelRouterService,
+        audit_service: AuditService | None = None,
+    ) -> None:
+        self._settings = settings
+        self._retrieval = retrieval_service
+        self._router = router_service
+        self._audit = audit_service or AuditService()
+
+    def load_bounded_history(
+        self,
+        session: Session,
+        *,
+        organization_id: str,
+        conversation_id: str,
+    ) -> list[dict[str, str]]:
+        """Load recent customer-visible messages only (excludes internal notes)."""
+        rows = (
+            session.execute(
+                select(ConversationMessage)
+                .where(
+                    ConversationMessage.organization_id == organization_id,
+                    ConversationMessage.conversation_id == conversation_id,
+                    ConversationMessage.is_internal.is_(False),
+                )
+                .order_by(ConversationMessage.created_at.desc())
+                .limit(self._settings.agent_max_history_messages)
+            )
+            .scalars()
+            .all()
+        )
+        ordered = list(reversed(rows))
+        bounded: list[dict[str, str]] = []
+        total_chars = 0
+        for msg in ordered:
+            if total_chars + len(msg.content) > self._settings.agent_max_history_chars:
+                break
+            bounded.append({"role": msg.role, "content": msg.content})
+            total_chars += len(msg.content)
+        return bounded
+
+    def handle_customer_message(
+        self,
+        session: Session,
+        *,
+        organization: Organization,
+        conversation: Conversation,
+        actor: User,
+        message_text: str,
+    ) -> tuple[ConversationMessage, ConversationMessage, AgentExecution]:
+        org_id = organization.id
+        conv_id = conversation.id
+        collection_id = conversation.collection_id
+        actor_id = actor.id
+        actor_email = actor.email
+        req_id = request_id_ctx.get()
+
+        apply_db_tenant_context(session, org_id=org_id, bypass_rls=False)
+        history = self.load_bounded_history(
+            session, organization_id=org_id, conversation_id=conv_id
+        )
+
+        # Persist customer message first.
+        customer_msg = ConversationMessage(
+            organization_id=org_id,
+            conversation_id=conv_id,
+            role=MessageRole.CUSTOMER.value,
+            content=message_text.strip(),
+            is_internal=False,
+        )
+        session.add(customer_msg)
+        session.flush()
+        customer_msg_id = customer_msg.id
+        session.commit()
+
+        # Run LangGraph workflow inside strict org-scoped RLS context.
+        apply_db_tenant_context(session, org_id=org_id, bypass_rls=False)
+        ai_cfg = get_or_default_ai_config(
+            session,
+            organization_id=org_id,
+            default_local_model=self._settings.default_local_model,
+            default_embedding_model=self._settings.embedding_model,
+            default_embedding_dimensions=self._settings.embedding_dimensions,
+        )
+        # Re-load detached-safe org object for router after commit
+        org_row = session.get(Organization, org_id)
+        if org_row is None:
+            raise NotFoundError("Organization not found.", code="organization_not_found")
+
+        compiled = build_support_agent_graph(
+            session=session,
+            organization=org_row,
+            ai_config=ai_cfg,
+            retrieval_service=self._retrieval,
+            router_service=self._router,
+            max_excerpt_chars=self._settings.agent_max_excerpt_chars,
+        )
+
+        t0 = time.perf_counter()
+        initial_state: AgentState = {
+            "organization_id": org_id,
+            "conversation_id": conv_id,
+            "customer_message_id": customer_msg_id,
+            "collection_id": collection_id,
+            "request_id": req_id,
+            "customer_message": message_text.strip(),
+            "history": history,
+            "step_timings_ms": {},
+            "step_count": 0,
+        }
+        final_state: AgentState = compiled.invoke(
+            initial_state,
+            config={"recursion_limit": self._settings.agent_max_graph_steps},
+        )
+        total_latency_ms = round((time.perf_counter() - t0) * 1000, 2)
+
+        # Re-apply RLS context in case router_service committed usage event.
+        apply_db_tenant_context(session, org_id=org_id, bypass_rls=False)
+
+        assistant_msg = ConversationMessage(
+            organization_id=org_id,
+            conversation_id=conv_id,
+            role=MessageRole.ASSISTANT.value,
+            content=str(final_state.get("final_response") or ""),
+            is_internal=False,
+            language=str(final_state.get("language") or "en"),
+            citations_json=list(final_state.get("final_citations") or []),
+        )
+        session.add(assistant_msg)
+        session.flush()
+
+        execution = AgentExecution(
+            organization_id=org_id,
+            conversation_id=conv_id,
+            customer_message_id=customer_msg_id,
+            assistant_message_id=assistant_msg.id,
+            request_id=req_id,
+            outcome=str(final_state.get("outcome") or "failed"),
+            language=str(final_state.get("language") or "en"),
+            intent=str(final_state.get("intent") or "unknown"),
+            intent_confidence=float(final_state.get("intent_confidence") or 0.0),
+            risk_decision=str(final_state.get("risk_decision") or "normal"),
+            data_classification=final_state.get("data_classification"),
+            evidence_outcome=str(final_state.get("evidence_outcome") or "insufficient"),
+            prompt_injection_detected=bool(final_state.get("prompt_injection_detected")),
+            handoff_recommended=bool(final_state.get("handoff_recommended")),
+            handoff_reason=final_state.get("handoff_reason"),
+            abstention_reason=final_state.get("abstention_reason"),
+            provider_id=final_state.get("provider_id"),
+            model_id=final_state.get("model_id"),
+            citations_json=list(final_state.get("final_citations") or []),
+            diagnostics_json={
+                "risk_reasons": final_state.get("risk_reasons") or [],
+                "evidence_reasons": final_state.get("evidence_reasons") or [],
+                "verification_issues": final_state.get("verification_issues") or [],
+                "conflicts": final_state.get("conflicts") or [],
+                "step_timings_ms": final_state.get("step_timings_ms") or {},
+            },
+            total_latency_ms=total_latency_ms,
+            step_count=int(final_state.get("step_count") or 0),
+        )
+        session.add(execution)
+
+        conv_row = session.get(Conversation, conv_id)
+        if conv_row is not None:
+            conv_row.language = str(final_state.get("language") or conv_row.language)
+            if final_state.get("handoff_recommended"):
+                conv_row.handoff_recommended = True
+                conv_row.handoff_reason = final_state.get("handoff_reason")
+                conv_row.status = ConversationStatus.HANDOFF_REQUESTED.value
+
+        self._audit.record(
+            session,
+            action="agent.execution_completed",
+            target_type="agent_execution",
+            target_id=execution.id,
+            organization_id=org_id,
+            actor_user_id=actor_id,
+            actor_email=actor_email,
+            outcome=AuditOutcome.SUCCESS,
+            metadata={
+                "conversation_id": conv_id,
+                "outcome": execution.outcome,
+                "intent": execution.intent,
+                "risk_decision": execution.risk_decision,
+                "evidence_outcome": execution.evidence_outcome,
+                "prompt_injection_detected": execution.prompt_injection_detected,
+                "handoff_recommended": execution.handoff_recommended,
+            },
+        )
+        session.flush()
+        session.commit()
+        return customer_msg, assistant_msg, execution

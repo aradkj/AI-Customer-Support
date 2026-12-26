@@ -13,6 +13,7 @@ from app.ai.embeddings import DeterministicTestEmbeddingProvider
 from app.core.config import Settings
 from app.core.database import Base
 from app.main import create_app
+from app.modules.agent import models as _agent_models  # noqa: F401
 from app.modules.audit import models as _audit_models  # noqa: F401
 from app.modules.auth import models as _auth_models  # noqa: F401
 from app.modules.documents import models as _doc_models  # noqa: F401
@@ -56,6 +57,9 @@ def client(test_settings: Settings) -> Generator[TestClient, None, None]:
         with engine.begin() as conn:
             conn.execute(text("SELECT set_config('app.rls_bypass', 'true', true)"))
             for tbl in (
+                "agent_executions",
+                "conversation_messages",
+                "conversations",
                 "embedding_reindex_jobs",
                 "ai_usage_events",
                 "organization_ai_configs",

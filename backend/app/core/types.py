@@ -204,3 +204,69 @@ class ReindexStatus(StrEnum):
     RUNNING = "running"
     SUCCEEDED = "succeeded"
     FAILED = "failed"
+
+
+class SupportIntent(StrEnum):
+    """Industry-independent customer support intent categories."""
+
+    GENERAL_QUESTION = "general_question"
+    PRODUCT_INFO = "product_info"
+    PRICING_AVAILABILITY = "pricing_availability"
+    TECHNICAL_SUPPORT = "technical_support"
+    TROUBLESHOOTING = "troubleshooting"
+    ACCOUNT_BILLING = "account_billing"
+    ORDER_STATUS = "order_status"
+    COMPLAINT = "complaint"
+    REFUND_CANCELLATION = "refund_cancellation"
+    POLICY_INQUIRY = "policy_inquiry"
+    DOCUMENTATION_REQUEST = "documentation_request"
+    HUMAN_AGENT_REQUEST = "human_agent_request"
+    UNKNOWN = "unknown"
+
+
+class RiskDecision(StrEnum):
+    """Conservative risk-assessment decision for incoming support requests."""
+
+    NORMAL = "normal"
+    RESTRICTED = "restricted"
+    CLARIFICATION_REQUIRED = "clarification_required"
+    HUMAN_REVIEW_REQUIRED = "human_review_required"
+    REFUSE_OR_ABSTAIN = "refuse_or_abstain"
+
+
+class EvidenceOutcome(StrEnum):
+    """Evidence verification outcome controlling answer vs abstention vs handoff."""
+
+    SUFFICIENT = "sufficient"
+    INSUFFICIENT = "insufficient"
+    CONTRADICTORY = "contradictory"
+    OUTDATED = "outdated"
+    VERIFICATION_FAILED = "verification_failed"
+
+
+class AgentOutcome(StrEnum):
+    """Final typed outcome emitted by the single-agent LangGraph workflow."""
+
+    ANSWERED = "answered"
+    CLARIFICATION = "clarification"
+    ABSTAINED = "abstained"
+    HANDOFF_RECOMMENDED = "handoff_recommended"
+    REFUSED = "refused"
+    FAILED = "failed"
+
+
+class ConversationStatus(StrEnum):
+    """Lifecycle status for a customer support conversation."""
+
+    OPEN = "open"
+    HANDOFF_REQUESTED = "handoff_requested"
+    CLOSED = "closed"
+
+
+class MessageRole(StrEnum):
+    """Role of a message within a conversation."""
+
+    CUSTOMER = "customer"
+    ASSISTANT = "assistant"
+    INTERNAL_NOTE = "internal_note"
+    SYSTEM = "system"

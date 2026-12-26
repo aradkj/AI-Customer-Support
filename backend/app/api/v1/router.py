@@ -3,6 +3,7 @@
 from fastapi import APIRouter
 
 from app.api.v1.health import router as health_router
+from app.modules.agent.router import router as agent_router
 from app.modules.audit.router import router as audit_router
 from app.modules.auth.router import router as auth_router
 from app.modules.auth.router import users_router
@@ -24,3 +25,4 @@ api_v1_router.include_router(documents_router)
 api_v1_router.include_router(knowledge_router)
 api_v1_router.include_router(providers_admin_router)
 api_v1_router.include_router(providers_org_router)
+api_v1_router.include_router(agent_router)
