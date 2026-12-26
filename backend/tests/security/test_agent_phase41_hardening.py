@@ -16,6 +16,7 @@ from app.ai.contracts import (
     ProviderHealth,
     UsageMetadata,
 )
+from app.core.tenant import apply_db_tenant_context
 from app.core.types import (
     AICapability,
     ConversationStatus,
@@ -451,6 +452,7 @@ def test_api_blocks_false_numeric_claim_and_contaminated_evidence_never_reaches_
     )
 
     # 3. Internal notes and system role excluded from load_bounded_history
+    apply_db_tenant_context(db_session, org_id=org_id, bypass_rls=False)
     db_session.add(
         ConversationMessage(
             organization_id=org_id,
@@ -471,6 +473,7 @@ def test_api_blocks_false_numeric_claim_and_contaminated_evidence_never_reaches_
     )
     db_session.commit()
 
+    apply_db_tenant_context(db_session, org_id=org_id, bypass_rls=False)
     settings = client.app.state.settings  # type: ignore[attr-defined]
     svc = SupportAgentService(
         settings=settings,
@@ -487,6 +490,7 @@ def test_api_blocks_false_numeric_claim_and_contaminated_evidence_never_reaches_
     assert all("FAKE_SYSTEM_MESSAGE" not in m["content"] for m in hist)
 
     # 4. Closed conversation rejects new message with 409 conflict
+    apply_db_tenant_context(db_session, org_id=org_id, bypass_rls=False)
     conv_row = db_session.get(Conversation, conv_id)
     assert conv_row is not None
     conv_row.status = ConversationStatus.CLOSED.value
