@@ -3,6 +3,7 @@
 from collections.abc import Generator
 from pathlib import Path
 
+from fastapi import Request
 from sqlalchemy import Engine, create_engine, text
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
@@ -55,3 +56,8 @@ def get_db_session(session_factory: sessionmaker[Session]) -> Generator[Session,
         yield session
     finally:
         session.close()
+
+
+def get_db(request: Request) -> Generator[Session, None, None]:
+    """FastAPI dependency yielding a request-scoped database session."""
+    yield from get_db_session(request.app.state.session_factory)

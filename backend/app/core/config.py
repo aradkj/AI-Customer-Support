@@ -33,7 +33,12 @@ class Settings(BaseSettings):
         default="dev-only-insecure-secret-key-change-before-production",
         min_length=16,
     )
-    access_token_expire_minutes: int = Field(default=60, ge=5, le=1440)
+    jwt_algorithm: str = "HS256"
+    access_token_expire_minutes: int = Field(default=30, ge=5, le=1440)
+    refresh_token_expire_days: int = Field(default=14, ge=1, le=90)
+    invitation_expire_hours: int = Field(default=72, ge=1, le=720)
+    auth_rate_limit_requests: int = Field(default=20, ge=1, le=1000)
+    auth_rate_limit_window_seconds: int = Field(default=60, ge=1, le=3600)
     allowed_origins: str = "http://localhost:5173,http://localhost:3000"
 
     # Database

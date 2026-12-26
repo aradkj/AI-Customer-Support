@@ -8,6 +8,9 @@ from sqlalchemy import engine_from_config, pool
 from alembic import context
 from app.core.config import get_settings
 from app.core.database import Base
+from app.modules.audit import models as _audit_models  # noqa: F401
+from app.modules.auth import models as _auth_models  # noqa: F401
+from app.modules.organizations import models as _org_models  # noqa: F401
 
 config = context.config
 

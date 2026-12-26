@@ -42,7 +42,16 @@ uvicorn app.main:app --reload --port 8000
 Endpoints:
 - `GET /api/v1/health` — liveness probe
 - `GET /api/v1/ready` — readiness probe (checks database connectivity)
-- `GET /api/v1/docs` — OpenAPI / Swagger UI
+- `GET /api/v1/docs` — OpenAPI / Swagger UI (includes Auth, Users, Organizations, Memberships, Invitations, Data-Transfer Policies, and Audit Events)
+
+### Phase 1 API Overview
+- **Auth**: `POST /api/v1/auth/register`, `POST /api/v1/auth/login`, `POST /api/v1/auth/refresh`, `POST /api/v1/auth/logout`
+- **Current User**: `GET /api/v1/users/me`, `PATCH /api/v1/users/me`, `POST /api/v1/users/me/password`, `GET /api/v1/users/me/memberships`
+- **Organizations**: `POST/GET /api/v1/organizations`, `GET/PATCH /api/v1/organizations/{org_id}`, `POST .../deactivate`, `POST .../reactivate`
+- **Data-Transfer Policy**: `PUT /api/v1/organizations/{org_id}/policy`, `POST /api/v1/organizations/{org_id}/policy/evaluate`
+- **Memberships**: `GET /api/v1/organizations/{org_id}/members`, `GET .../members/{id}`, `PATCH .../role`, `POST .../suspend`, `POST .../revoke`, `POST .../transfer-ownership`
+- **Invitations**: `POST/GET /api/v1/organizations/{org_id}/invitations`, `POST .../revoke`, `POST /api/v1/invitations/accept`
+- **Audit**: `GET /api/v1/organizations/{org_id}/audit-events`
 
 ### Frontend
 

@@ -1,0 +1,118 @@
+"""Centralized RBAC permission model and role hierarchy."""
+
+from enum import StrEnum
+
+from app.core.types import OrgRole
+
+
+class Permission(StrEnum):
+    """Explicit permissions evaluated at API and service boundaries."""
+
+    ORG_READ = "org:read"
+    ORG_UPDATE = "org:update"
+    ORG_DEACTIVATE = "org:deactivate"
+    ORG_REACTIVATE = "org:reactivate"
+    POLICY_READ = "policy:read"
+    POLICY_UPDATE = "policy:update"
+    MEMBER_READ = "member:read"
+    MEMBER_UPDATE_ROLE = "member:update_role"
+    MEMBER_SUSPEND = "member:suspend"
+    MEMBER_REVOKE = "member:revoke"
+    OWNERSHIP_TRANSFER = "org:transfer_ownership"
+    INVITATION_READ = "invitation:read"
+    INVITATION_CREATE = "invitation:create"
+    INVITATION_REVOKE = "invitation:revoke"
+    AUDIT_READ = "audit:read"
+
+
+ROLE_RANK: dict[OrgRole, int] = {
+    OrgRole.VIEWER: 10,
+    OrgRole.SUPPORT_AGENT: 20,
+    OrgRole.SUPERVISOR: 30,
+    OrgRole.ORG_ADMIN: 40,
+    OrgRole.OWNER: 50,
+}
+
+ROLE_PERMISSIONS: dict[OrgRole, frozenset[Permission]] = {
+    OrgRole.VIEWER: frozenset(
+        {
+            Permission.ORG_READ,
+            Permission.POLICY_READ,
+            Permission.MEMBER_READ,
+        }
+    ),
+    OrgRole.SUPPORT_AGENT: frozenset(
+        {
+            Permission.ORG_READ,
+            Permission.POLICY_READ,
+            Permission.MEMBER_READ,
+        }
+    ),
+    OrgRole.SUPERVISOR: frozenset(
+        {
+            Permission.ORG_READ,
+            Permission.POLICY_READ,
+            Permission.MEMBER_READ,
+            Permission.INVITATION_READ,
+            Permission.AUDIT_READ,
+        }
+    ),
+    OrgRole.ORG_ADMIN: frozenset(
+        {
+            Permission.ORG_READ,
+            Permission.ORG_UPDATE,
+            Permission.POLICY_READ,
+            Permission.POLICY_UPDATE,
+            Permission.MEMBER_READ,
+            Permission.MEMBER_UPDATE_ROLE,
+            Permission.MEMBER_SUSPEND,
+            Permission.MEMBER_REVOKE,
+            Permission.INVITATION_READ,
+            Permission.INVITATION_CREATE,
+            Permission.INVITATION_REVOKE,
+            Permission.AUDIT_READ,
+        }
+    ),
+    OrgRole.OWNER: frozenset(
+        {
+            Permission.ORG_READ,
+            Permission.ORG_UPDATE,
+            Permission.ORG_DEACTIVATE,
+            Permission.ORG_REACTIVATE,
+            Permission.POLICY_READ,
+            Permission.POLICY_UPDATE,
+            Permission.MEMBER_READ,
+            Permission.MEMBER_UPDATE_ROLE,
+            Permission.MEMBER_SUSPEND,
+            Permission.MEMBER_REVOKE,
+            Permission.OWNERSHIP_TRANSFER,
+            Permission.INVITATION_READ,
+            Permission.INVITATION_CREATE,
+            Permission.INVITATION_REVOKE,
+            Permission.AUDIT_READ,
+        }
+    ),
+}
+
+
+def has_permission(role: OrgRole, permission: Permission) -> bool:
+    """Return True if the given organization role grants ``permission``."""
+    return permission in ROLE_PERMISSIONS.get(role, frozenset())
+
+
+def can_manage_role(actor_role: OrgRole, target_current_role: OrgRole) -> bool:
+    """Prevent modifying peers at or above the actor's rank (except owner managing non-owner)."""
+    if actor_role == OrgRole.OWNER:
+        return True
+    return ROLE_RANK[actor_role] > ROLE_RANK[target_current_role]
+
+
+def can_assign_role(actor_role: OrgRole, new_role: OrgRole) -> bool:
+    """Prevent privilege escalation: only owners may assign owner; admins only below admin."""
+    if new_role == OrgRole.OWNER:
+        return False  # Ownership changes must go through transfer_ownership.
+    if actor_role == OrgRole.OWNER:
+        return True
+    if actor_role == OrgRole.ORG_ADMIN:
+        return ROLE_RANK[new_role] < ROLE_RANK[OrgRole.OWNER]
+    return False

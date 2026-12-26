@@ -68,6 +68,11 @@ class ConflictError(AppError):
     code = "conflict"
 
 
+class TooManyRequestsError(AppError):
+    status_code = status.HTTP_429_TOO_MANY_REQUESTS
+    code = "rate_limit_exceeded"
+
+
 class PolicyViolationError(AppError):
     status_code = status.HTTP_403_FORBIDDEN
     code = "policy_violation"
