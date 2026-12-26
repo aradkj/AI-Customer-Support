@@ -50,7 +50,10 @@ class AgentState(TypedDict, total=False):
     # Retrieval & evidence verification
     retrieval_query: str
     retrieval_error: str | None
+    retrieval_is_sufficient: bool
+    retrieved_evidence_count: int
     evidence_items: list[EvidenceItemState]
+    quarantined_chunks: list[dict[str, Any]]
     evidence_outcome: str
     evidence_reasons: list[str]
     conflicts: list[dict[str, Any]]
@@ -61,6 +64,7 @@ class AgentState(TypedDict, total=False):
     response_draft: str | None
     referenced_citation_ids: list[str]
     material_claims: list[dict[str, Any]]
+    claim_verification_results: list[dict[str, Any]]
     verification_passed: bool
     verification_issues: list[str]
     generation_error: str | None

@@ -42,6 +42,7 @@ def build_support_agent_graph(
     max_excerpt_chars: int = 1200,
     top_k: int = 5,
     include_historical: bool = False,
+    min_score_threshold: float | None = None,
 ) -> Any:
     """Compile the single-agent LangGraph StateGraph bound to verified tenant context."""
     # Capture trusted org_id from authenticated context; NEVER read tenant from prompt/LLM.
@@ -208,6 +209,8 @@ def build_support_agent_graph(
             timings, steps = _timed(state, "retrieve", t0)
             return {
                 "evidence_items": items,
+                "retrieved_evidence_count": len(items),
+                "retrieval_is_sufficient": bool(result.diagnostics.is_sufficient),
                 "conflicts": conflicts,
                 "retrieval_error": None,
                 "evidence_reasons": (
@@ -222,6 +225,8 @@ def build_support_agent_graph(
             timings, steps = _timed(state, "retrieve", t0)
             return {
                 "evidence_items": [],
+                "retrieved_evidence_count": 0,
+                "retrieval_is_sufficient": False,
                 "conflicts": [],
                 "retrieval_error": type(exc).__name__,
                 "step_timings_ms": timings,
@@ -233,18 +238,22 @@ def build_support_agent_graph(
         items = list(state.get("evidence_items") or [])
         conflicts = list(state.get("conflicts") or [])
         has_outdated = any(not item.get("is_active_version", True) for item in items)
-        is_sufficient = bool(items) and not any(
-            "below minimum threshold" in r for r in (state.get("evidence_reasons") or [])
-        )
+        # Use typed retrieval sufficiency boolean instead of brittle substring matching.
+        is_sufficient = bool(state.get("retrieval_is_sufficient", False))
         ver = verify_retrieved_evidence(
             evidence_items=items,
             is_sufficient=is_sufficient,
             has_outdated_versions=has_outdated,
             conflicts=conflicts,
             retrieval_error=state.get("retrieval_error"),
+            min_score_threshold=min_score_threshold,
         )
         timings, steps = _timed(state, "evaluate_evidence", t0)
         return {
+            # CRITICAL: Replace evidence_items with ONLY eligible (non-quarantined) items.
+            # Contaminated chunks must NEVER reach generate_node or verify_node.
+            "evidence_items": list(ver.eligible_items),
+            "quarantined_chunks": list(ver.quarantined_chunks),
             "evidence_outcome": ver.outcome.value,
             "evidence_reasons": list(ver.reasons),
             "indirect_injection_detected": ver.indirect_injection_detected,
@@ -265,6 +274,7 @@ def build_support_agent_graph(
         t0 = time.perf_counter()
         lang = str(state.get("language") or "en")
         ev = str(state.get("evidence_outcome") or EvidenceOutcome.INSUFFICIENT.value)
+        ev_reasons = state.get("evidence_reasons") or []
         if ev == EvidenceOutcome.CONTRADICTORY.value:
             msg = _localized(
                 lang,
@@ -295,6 +305,16 @@ def build_support_agent_graph(
             )
             handoff = True
             handoff_reason = "retrieval_or_verification_failure"
+        elif "all_evidence_quarantined_indirect_injection" in ev_reasons:
+            msg = _localized(
+                lang,
+                "Retrieved documents could not be used safely after security screening. "
+                "I have flagged this request for human support review.",
+                "اسناد بازیابی‌شده پس از بررسی امنیتی قابل استفاده نبودند. "
+                "این درخواست برای بررسی کارشناس انسانی علامت‌گذاری شد.",
+            )
+            handoff = True
+            handoff_reason = "indirect_prompt_injection_quarantined"
         else:
             msg = _localized(
                 lang,
@@ -373,17 +393,29 @@ def build_support_agent_graph(
                 "step_count": steps,
             }
 
-        available_ids = {str(i["citation_id"]) for i in (state.get("evidence_items") or [])}
+        eligible_items = list(state.get("evidence_items") or [])
+        evidence_by_citation = {str(i["citation_id"]): dict(i) for i in eligible_items}
+        available_ids = set(evidence_by_citation.keys())
         ver = verify_generated_response(
             response_text=str(state.get("response_draft") or ""),
             referenced_citation_ids=list(state.get("referenced_citation_ids") or []),
             available_citation_ids=available_ids,
             material_claims=list(state.get("material_claims") or []),
+            evidence_by_citation=evidence_by_citation,
         )
         timings, steps = _timed(state, "verify", t0)
         return {
             "verification_passed": ver.passed,
             "verification_issues": list(ver.issues),
+            "claim_verification_results": [
+                {
+                    "claim": cr.claim,
+                    "citation_ids": list(cr.citation_ids),
+                    "supported": cr.supported,
+                    "issues": list(cr.issues),
+                }
+                for cr in ver.claim_results
+            ],
             "step_timings_ms": timings,
             "step_count": steps,
         }

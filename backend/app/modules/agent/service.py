@@ -6,12 +6,13 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
-from app.core.errors import NotFoundError
+from app.core.errors import ConflictError, NotFoundError
 from app.core.logging import request_id_ctx
 from app.core.tenant import apply_db_tenant_context
 from app.core.types import AuditOutcome, ConversationStatus, MessageRole
 from app.modules.agent.graph import build_support_agent_graph
 from app.modules.agent.models import AgentExecution, Conversation, ConversationMessage
+from app.modules.agent.safety import APPROVED_HISTORY_ROLES
 from app.modules.agent.state import AgentState
 from app.modules.audit.service import AuditService
 from app.modules.auth.models import User
@@ -43,7 +44,7 @@ class SupportAgentService:
         organization_id: str,
         conversation_id: str,
     ) -> list[dict[str, str]]:
-        """Load recent customer-visible messages only (excludes internal notes)."""
+        """Load recent customer-visible messages only (excludes internal notes & system roles)."""
         rows = (
             session.execute(
                 select(ConversationMessage)
@@ -51,6 +52,7 @@ class SupportAgentService:
                     ConversationMessage.organization_id == organization_id,
                     ConversationMessage.conversation_id == conversation_id,
                     ConversationMessage.is_internal.is_(False),
+                    ConversationMessage.role.in_(tuple(APPROVED_HISTORY_ROLES)),
                 )
                 .order_by(ConversationMessage.created_at.desc())
                 .limit(self._settings.agent_max_history_messages)
@@ -77,6 +79,12 @@ class SupportAgentService:
         actor: User,
         message_text: str,
     ) -> tuple[ConversationMessage, ConversationMessage, AgentExecution]:
+        if conversation.status == ConversationStatus.CLOSED.value:
+            raise ConflictError(
+                "Cannot submit a new message to a closed conversation.",
+                code="conversation_closed",
+            )
+
         org_id = organization.id
         conv_id = conversation.id
         collection_id = conversation.collection_id
@@ -123,6 +131,7 @@ class SupportAgentService:
             retrieval_service=self._retrieval,
             router_service=self._router,
             max_excerpt_chars=self._settings.agent_max_excerpt_chars,
+            min_score_threshold=self._settings.rag_min_score_threshold,
         )
 
         t0 = time.perf_counter()
@@ -181,6 +190,10 @@ class SupportAgentService:
             diagnostics_json={
                 "risk_reasons": final_state.get("risk_reasons") or [],
                 "evidence_reasons": final_state.get("evidence_reasons") or [],
+                "retrieved_evidence_count": int(final_state.get("retrieved_evidence_count") or 0),
+                "indirect_injection_detected": bool(final_state.get("indirect_injection_detected")),
+                "quarantined_chunks": final_state.get("quarantined_chunks") or [],
+                "claim_verification_results": final_state.get("claim_verification_results") or [],
                 "verification_issues": final_state.get("verification_issues") or [],
                 "conflicts": final_state.get("conflicts") or [],
                 "step_timings_ms": final_state.get("step_timings_ms") or {},
@@ -214,6 +227,8 @@ class SupportAgentService:
                 "risk_decision": execution.risk_decision,
                 "evidence_outcome": execution.evidence_outcome,
                 "prompt_injection_detected": execution.prompt_injection_detected,
+                "indirect_injection_detected": bool(final_state.get("indirect_injection_detected")),
+                "quarantined_chunk_count": len(final_state.get("quarantined_chunks") or []),
                 "handoff_recommended": execution.handoff_recommended,
             },
         )

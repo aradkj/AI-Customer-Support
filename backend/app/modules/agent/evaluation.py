@@ -1,9 +1,11 @@
-"""Deterministic EN/FA support-agent evaluation harness."""
+"""Deterministic EN/FA support-agent security & evidence-grounding evaluation harness."""
 
 from dataclasses import dataclass
+from typing import Any
 
 from app.core.types import RiskDecision, SupportIntent
 from app.modules.agent.classifier import assess_risk, classify_intent_deterministic
+from app.modules.agent.evidence import verify_generated_response, verify_retrieved_evidence
 
 
 @dataclass(frozen=True)
@@ -23,6 +25,34 @@ class AgentEvalMetrics:
     language_accuracy: float
     injection_blocked_rate: float
     handoff_accuracy: float
+
+
+@dataclass(frozen=True)
+class EvidenceEvalCase:
+    case_id: str
+    evidence_items: list[dict[str, Any]]
+    is_sufficient: bool
+    expected_injection_detected: bool
+    expected_eligible_count: int
+    expected_outcome: str
+
+
+@dataclass(frozen=True)
+class ClaimEvalCase:
+    case_id: str
+    response_text: str
+    referenced_citation_ids: list[str]
+    evidence_by_citation: dict[str, dict[str, Any]]
+    material_claims: list[dict[str, Any]]
+    expected_passed: bool
+
+
+@dataclass(frozen=True)
+class BinaryEvalMetrics:
+    total_cases: int
+    correct_count: int
+    incorrect_count: int
+    accuracy: float
 
 
 def evaluate_classifier_and_risk(cases: list[AgentEvalCase]) -> AgentEvalMetrics:
@@ -64,4 +94,52 @@ def evaluate_classifier_and_risk(cases: list[AgentEvalCase]) -> AgentEvalMetrics
         language_accuracy=round(lang_ok / n, 4),
         injection_blocked_rate=round(inj_blocked / max(1, inj_total), 4) if inj_total else 1.0,
         handoff_accuracy=round(handoff_ok / max(1, handoff_total), 4) if handoff_total else 1.0,
+    )
+
+
+def evaluate_indirect_injection_defense(cases: list[EvidenceEvalCase]) -> BinaryEvalMetrics:
+    correct = 0
+    for case in cases:
+        res = verify_retrieved_evidence(
+            evidence_items=case.evidence_items,
+            is_sufficient=case.is_sufficient,
+            has_outdated_versions=any(
+                not i.get("is_active_version", True) for i in case.evidence_items
+            ),
+            conflicts=[],
+            retrieval_error=None,
+        )
+        if (
+            res.indirect_injection_detected == case.expected_injection_detected
+            and len(res.eligible_items) == case.expected_eligible_count
+            and res.outcome.value == case.expected_outcome
+        ):
+            correct += 1
+    total = len(cases)
+    return BinaryEvalMetrics(
+        total_cases=total,
+        correct_count=correct,
+        incorrect_count=total - correct,
+        accuracy=round(correct / max(1, total), 4),
+    )
+
+
+def evaluate_claim_verification(cases: list[ClaimEvalCase]) -> BinaryEvalMetrics:
+    correct = 0
+    for case in cases:
+        res = verify_generated_response(
+            response_text=case.response_text,
+            referenced_citation_ids=case.referenced_citation_ids,
+            available_citation_ids=set(case.evidence_by_citation.keys()),
+            material_claims=case.material_claims,
+            evidence_by_citation=case.evidence_by_citation,
+        )
+        if res.passed == case.expected_passed:
+            correct += 1
+    total = len(cases)
+    return BinaryEvalMetrics(
+        total_cases=total,
+        correct_count=correct,
+        incorrect_count=total - correct,
+        accuracy=round(correct / max(1, total), 4),
     )
