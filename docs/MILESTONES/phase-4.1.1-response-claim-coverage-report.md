@@ -6,8 +6,8 @@
 - **Repository:** `https://github.com/aradkj/AI-Customer-Support.git`
 - **Branch:** `main`
 - **Starting HEAD:** `cc7be98a80516e97a2b74f7b883d56cab4dab830`
-- **Implementation SHA:** *(pending commit & push)*
-- **CI Run:** *(pending GitHub Actions verification)*
+- **Implementation SHA:** `ca385a8ead4ffc7b20ac7707cc7ec93672e5ac18`
+- **CI Run:** [`51977319260`](https://github.com/aradkj/AI-Customer-Support/actions/runs/51977319260) — **success (4/4 jobs passed)**
 - **Architecture:** Modular Monolith + single-agent **LangGraph** workflow (no multi-agent orchestration)
 
 ## Root Cause & Original Bypass
@@ -46,6 +46,16 @@
 - **Ruff check & format:** `All checks passed!`, `121 files already formatted`
 - **SQLite Alembic round-trip (`0001`–`0005`):** passed
 - **Full SQLite Pytest suite:** `97 passed, 6 skipped, 0 failed` in `20.86s` (**88% total coverage**; `evidence.py` 90%, `evaluation.py` 98%, `generator.py` 100%, `safety.py` 100%)
+
+### GitHub Actions CI (`ca385a8ead4ffc7b20ac7707cc7ec93672e5ac18`)
+Run: [`51977319260`](https://github.com/aradkj/AI-Customer-Support/actions/runs/51977319260) — **completed / success** (full PostgreSQL suite passed under `app_runtime` `NOSUPERUSER NOBYPASSRLS`)
+
+| Job | Job ID | Status | Conclusion |
+| --- | --- | --- | --- |
+| Backend (Lint, Migrations, Tests) | `160705563270` | completed | success |
+| PostgreSQL Migrations & RLS Integration Tests | `160705563527` | completed | success |
+| Frontend (Typecheck & Build) | `160705563525` | completed | success |
+| Validate Docker Compose | `160705563500` | completed | success |
 
 ### Response Claim-Coverage Benchmark (`evaluate_response_claim_coverage`)
 | Metric | Result |
