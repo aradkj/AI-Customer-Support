@@ -168,6 +168,17 @@ class ProviderRegistry:
                         models.append(model)
             return models
 
+    def get_model(self, provider_id: str, model_id: str) -> ModelDescriptor | None:
+        """Return model metadata strictly scoped to ``provider_id``."""
+        with self._lock:
+            entry = self._entries.get(provider_id)
+            if entry is None:
+                return None
+            for model in entry.configured_models:
+                if model.model_id == model_id and model.provider_id == provider_id:
+                    return model
+            return None
+
     def discover_provider_models(self, provider_id: str) -> list[ModelDescriptor]:
         with self._lock:
             entry = self._entries.get(provider_id)

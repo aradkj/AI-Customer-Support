@@ -210,6 +210,37 @@ class EmbeddingReindexService:
                     403,
                 )
 
+        # Model-level embedding compatibility check (independent of provider capability).
+        model_descriptor = self._registry.get_model(target_provider, target_model)
+        if model_descriptor is not None:
+            if model_descriptor.provider_id != target_provider:
+                _deny(
+                    "ai_reindex.authz_denied",
+                    f"Model '{target_model}' does not belong to provider '{target_provider}'.",
+                    ProviderErrorKind.INVALID_REQUEST,
+                    400,
+                )
+            if AICapability.EMBEDDING not in model_descriptor.capabilities:
+                _deny(
+                    "ai_reindex.authz_denied",
+                    f"Model '{target_model}' does not declare embedding capability.",
+                    ProviderErrorKind.CAPABILITY_UNSUPPORTED,
+                    400,
+                )
+            if (
+                model_descriptor.embedding_dimensions is not None
+                and model_descriptor.embedding_dimensions != target_dimensions
+            ):
+                _deny(
+                    "ai_reindex.authz_denied",
+                    (
+                        f"Model '{target_model}' supports {model_descriptor.embedding_dimensions} "
+                        f"dimensions, not {target_dimensions}."
+                    ),
+                    ProviderErrorKind.INVALID_REQUEST,
+                    400,
+                )
+
         chunks = (
             session.execute(select(DocumentChunk).where(DocumentChunk.organization_id == org_id))
             .scalars()
@@ -274,6 +305,18 @@ class EmbeddingReindexService:
                     model=target_model,
                     dimensions=target_dimensions,
                 )
+                # Validate returned embedding identity matches the requested space.
+                ident = embed_result.identity
+                if (
+                    ident.provider != target_provider
+                    or ident.model != target_model
+                    or ident.dimensions != target_dimensions
+                ):
+                    raise ProviderError(
+                        "Provider returned mismatched embedding identity.",
+                        kind=ProviderErrorKind.INVALID_RESPONSE,
+                        provider_id=target_provider,
+                    )
                 validated_vecs = validate_vectors(
                     embed_result.vectors,
                     expected_count=len(batch),

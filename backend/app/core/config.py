@@ -53,6 +53,7 @@ class Settings(BaseSettings):
     default_local_model: str = "llama3.2"
     openai_api_key: str = ""
     openai_base_url: str = "https://api.openai.com"
+    openai_allowed_hostnames: str = "api.openai.com"
     openai_default_model: str = "gpt-4o-mini"
     openai_embedding_model: str = "text-embedding-3-small"
     openai_embedding_dimensions: int = Field(default=1536, ge=1, le=4096)

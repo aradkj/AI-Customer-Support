@@ -19,6 +19,9 @@ _RETRYABLE_ERROR_KINDS = frozenset(
     }
 )
 
+# Platform-controlled default trusted cloud hostnames.
+DEFAULT_TRUSTED_CLOUD_HOSTNAMES: frozenset[str] = frozenset({"api.openai.com"})
+
 
 class ProviderError(AppError):
     """Normalized error raised by any local or cloud AI provider adapter."""

@@ -78,6 +78,9 @@ def _build_default_registry(settings: Settings) -> ProviderRegistry:
             ),
         ],
     )
+    allowed_cloud_hosts = frozenset(
+        h.strip().lower() for h in settings.openai_allowed_hostnames.split(",") if h.strip()
+    )
     openai = OpenAICompatibleProvider(
         base_url=settings.openai_base_url,
         api_key=settings.openai_api_key,
@@ -85,6 +88,7 @@ def _build_default_registry(settings: Settings) -> ProviderRegistry:
         default_embedding_model=settings.openai_embedding_model,
         default_embedding_dimensions=settings.openai_embedding_dimensions,
         timeout_seconds=settings.provider_timeout_seconds,
+        allowed_hostnames=allowed_cloud_hosts,
     )
     registry.register(
         openai,

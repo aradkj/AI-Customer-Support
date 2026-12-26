@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 import httpx
 
 from app.ai.contracts import (
+    DEFAULT_TRUSTED_CLOUD_HOSTNAMES,
     ChatRequest,
     ChatResponse,
     ModelDescriptor,
@@ -63,16 +64,31 @@ class OpenAICompatibleProvider:
         default_embedding_dimensions: int = 1536,
         timeout_seconds: float = 30.0,
         allow_private_host: bool = False,
-        resolve_dns: bool = False,
+        resolve_dns: bool | None = None,
         allowed_hostnames: frozenset[str] | None = None,
     ) -> None:
         self.provider_id = provider_id
         self.display_name = display_name
+        # Enforce platform-controlled allowlist and DNS checks by default for cloud hosts.
+        effective_allowlist = (
+            allowed_hostnames
+            if allowed_hostnames is not None
+            else (None if allow_private_host else DEFAULT_TRUSTED_CLOUD_HOSTNAMES)
+        )
+        effective_resolve_dns = resolve_dns if resolve_dns is not None else (not allow_private_host)
+        # Avoid blocking offline initialization for the built-in trusted hostname unless requested.
+        if (
+            resolve_dns is None
+            and not allow_private_host
+            and effective_allowlist == DEFAULT_TRUSTED_CLOUD_HOSTNAMES
+            and base_url.strip().rstrip("/").lower().startswith("https://api.openai.com")
+        ):
+            effective_resolve_dns = False
         self._base_url = validate_provider_base_url(
             base_url,
             allow_private_host=allow_private_host,
-            resolve_dns=resolve_dns,
-            allowed_hostnames=allowed_hostnames,
+            resolve_dns=effective_resolve_dns,
+            allowed_hostnames=effective_allowlist,
         )
         self._api_key = api_key.strip()
         self._default_chat_model = default_chat_model
@@ -110,7 +126,7 @@ class OpenAICompatibleProvider:
             )
         start = time.perf_counter()
         try:
-            with httpx.Client(timeout=min(self._timeout, 5.0)) as client:
+            with httpx.Client(timeout=min(self._timeout, 5.0), follow_redirects=False) as client:
                 resp = client.get(f"{self._base_url}/v1/models", headers=self._headers())
             latency = round((time.perf_counter() - start) * 1000, 2)
             if resp.status_code == 200:
@@ -153,7 +169,7 @@ class OpenAICompatibleProvider:
     def discover_models(self) -> list[ModelDescriptor]:
         headers = self._headers()
         try:
-            with httpx.Client(timeout=min(self._timeout, 10.0)) as client:
+            with httpx.Client(timeout=min(self._timeout, 10.0), follow_redirects=False) as client:
                 resp = client.get(f"{self._base_url}/v1/models", headers=headers)
         except httpx.TimeoutException as exc:
             raise ProviderError(
@@ -223,7 +239,7 @@ class OpenAICompatibleProvider:
 
         start = time.perf_counter()
         try:
-            with httpx.Client(timeout=timeout) as client:
+            with httpx.Client(timeout=timeout, follow_redirects=False) as client:
                 resp = client.post(
                     f"{self._base_url}/v1/chat/completions", headers=headers, json=payload
                 )
@@ -309,7 +325,7 @@ class OpenAICompatibleProvider:
                 vectors=(),
             )
         try:
-            with httpx.Client(timeout=self._timeout) as client:
+            with httpx.Client(timeout=self._timeout, follow_redirects=False) as client:
                 resp = client.post(
                     f"{self._base_url}/v1/embeddings",
                     headers=headers,
