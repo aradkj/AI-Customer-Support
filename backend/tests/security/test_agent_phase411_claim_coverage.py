@@ -286,6 +286,7 @@ def test_mandatory_evidence_and_quarantined_citation_rejection() -> None:
         material_claims=[
             {
                 "claim": "Customers may request a full refund within 30 days.",
+                "response_span": "Customers may request a full refund within 30 days.",
                 "citation_ids": [refund["citation_id"]],
             }
         ],

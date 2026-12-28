@@ -70,7 +70,11 @@ class _DeterministicChatProvider:
                     "language": "en",
                     "referenced_citation_ids": cids,
                     "material_claims": [
-                        {"claim": "Full refund within 30 days.", "citation_ids": cids}
+                        {
+                            "claim": "Customers may request a full refund within 30 days.",
+                            "response_span": "Customers may request a full refund within 30 days.",
+                            "citation_ids": cids,
+                        }
                     ],
                 }
             )

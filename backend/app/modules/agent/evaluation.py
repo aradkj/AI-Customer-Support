@@ -45,6 +45,8 @@ class ClaimEvalCase:
     evidence_by_citation: dict[str, dict[str, Any]]
     material_claims: list[dict[str, Any]]
     expected_passed: bool
+    is_compound_bypass: bool = False
+    quarantined_citation_ids: set[str] | None = None
 
 
 @dataclass(frozen=True)
@@ -58,13 +60,19 @@ class BinaryEvalMetrics:
 @dataclass(frozen=True)
 class ResponseCoverageMetrics:
     total_cases: int
+    positive_cases: int
+    negative_cases: int
     correct_cases: int
     covered_factual_units: int
     total_factual_units: int
     missing_coverage_detections: int
     unsupported_claim_detections: int
+    compound_bypass_cases: int
+    compound_bypass_detected: int
     false_acceptances: int
     false_rejections: int
+    exact_span_coverage_rate: float
+    compound_bypass_detection_rate: float
     accuracy: float
     unsupported_blocking_rate: float
 
@@ -147,6 +155,7 @@ def evaluate_claim_verification(cases: list[ClaimEvalCase]) -> BinaryEvalMetrics
             available_citation_ids=set(case.evidence_by_citation.keys()),
             material_claims=case.material_claims,
             evidence_by_citation=case.evidence_by_citation,
+            quarantined_citation_ids=case.quarantined_citation_ids,
         )
         if res.passed == case.expected_passed:
             correct += 1
@@ -161,13 +170,18 @@ def evaluate_claim_verification(cases: list[ClaimEvalCase]) -> BinaryEvalMetrics
 
 def evaluate_response_claim_coverage(cases: list[ClaimEvalCase]) -> ResponseCoverageMetrics:
     correct = 0
+    pos_total = 0
+    neg_total = 0
     covered_units = 0
     total_units = 0
+    pos_covered_units = 0
+    pos_total_units = 0
     missing_cov_det = 0
     unsupported_det = 0
+    compound_total = 0
+    compound_detected = 0
     false_accept = 0
     false_reject = 0
-    neg_total = 0
     neg_blocked = 0
 
     for case in cases:
@@ -177,37 +191,58 @@ def evaluate_response_claim_coverage(cases: list[ClaimEvalCase]) -> ResponseCove
             available_citation_ids=set(case.evidence_by_citation.keys()),
             material_claims=case.material_claims,
             evidence_by_citation=case.evidence_by_citation,
+            quarantined_citation_ids=case.quarantined_citation_ids,
         )
         total_units += res.factual_unit_count
         covered_units += res.covered_unit_count
-        if any(
-            i == "missing_claim_coverage" or i.startswith("uncovered_factual_unit:")
-            for i in res.issues
-        ):
-            missing_cov_det += 1
-        if not res.passed:
-            unsupported_det += 1
-        if not case.expected_passed:
+        if case.expected_passed:
+            pos_total += 1
+            pos_total_units += res.factual_unit_count
+            pos_covered_units += res.covered_unit_count
+            if not res.passed:
+                false_reject += 1
+        else:
             neg_total += 1
             if not res.passed:
                 neg_blocked += 1
             else:
                 false_accept += 1
-        elif not res.passed:
-            false_reject += 1
+        if case.is_compound_bypass:
+            compound_total += 1
+            if not res.passed:
+                compound_detected += 1
+        if any(
+            i == "missing_claim_coverage"
+            or i == "missing_claim_span"
+            or i.startswith("uncovered_factual_unit:")
+            for i in res.issues
+        ):
+            missing_cov_det += 1
+        if not res.passed:
+            unsupported_det += 1
         if res.passed == case.expected_passed:
             correct += 1
 
     total = len(cases)
     return ResponseCoverageMetrics(
         total_cases=total,
+        positive_cases=pos_total,
+        negative_cases=neg_total,
         correct_cases=correct,
         covered_factual_units=covered_units,
         total_factual_units=total_units,
         missing_coverage_detections=missing_cov_det,
         unsupported_claim_detections=unsupported_det,
+        compound_bypass_cases=compound_total,
+        compound_bypass_detected=compound_detected,
         false_acceptances=false_accept,
         false_rejections=false_reject,
+        exact_span_coverage_rate=round(pos_covered_units / max(1, pos_total_units), 4)
+        if pos_total_units
+        else 1.0,
+        compound_bypass_detection_rate=round(compound_detected / max(1, compound_total), 4)
+        if compound_total
+        else 1.0,
         accuracy=round(correct / max(1, total), 4),
         unsupported_blocking_rate=round(neg_blocked / max(1, neg_total), 4) if neg_total else 1.0,
     )

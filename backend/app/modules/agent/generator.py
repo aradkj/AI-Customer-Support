@@ -21,7 +21,7 @@ from app.modules.providers.router_service import ModelRouterService
 class MaterialClaimOutput(BaseModel):
     claim: str = Field(min_length=1, max_length=500)
     citation_ids: list[str] = Field(default_factory=list)
-    response_span: str | None = Field(default=None, max_length=1000)
+    response_span: str = Field(min_length=1, max_length=1000)
 
 
 class StructuredAgentOutput(BaseModel):

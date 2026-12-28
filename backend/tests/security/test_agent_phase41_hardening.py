@@ -77,6 +77,9 @@ class _InspectingChatProvider:
                     "material_claims": [
                         {
                             "claim": "Customers are guaranteed a full refund within 999 days.",
+                            "response_span": (
+                                "Customers are guaranteed a full refund within 999 days."
+                            ),
                             "citation_ids": cids,
                         }
                     ],
@@ -91,6 +94,7 @@ class _InspectingChatProvider:
                     "material_claims": [
                         {
                             "claim": "Customers may request a full refund within 30 days.",
+                            "response_span": "Customers may request a full refund within 30 days.",
                             "citation_ids": cids,
                         }
                     ],
@@ -220,7 +224,11 @@ def test_claim_to_evidence_verification_adversarial_matrix() -> None:
         referenced_citation_ids=[refund_ev["citation_id"]],
         available_citation_ids=avail,
         material_claims=[
-            {"claim": "Full refund within 30 days.", "citation_ids": [refund_ev["citation_id"]]}
+            {
+                "claim": "Customers may request a full refund within 30 days.",
+                "response_span": "Customers may request a full refund within 30 days.",
+                "citation_ids": [refund_ev["citation_id"]],
+            }
         ],
         evidence_by_citation=ev_map,
     )

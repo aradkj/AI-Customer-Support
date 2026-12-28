@@ -1,13 +1,17 @@
-"""Evidence security screening, quarantine, response coverage & claim verification.
+"""Evidence security screening, quarantine, exact response coverage & claim verification.
 
 Verification scope and honest limitations:
-- Application-enforced response coverage:
+- Application-enforced exact response coverage:
   * Independently segments the generated response into factual units (EN/FA sentences,
-    bullet items, and compound clauses) while preserving decimals and abbreviations.
-  * Never relies on the LLM to honestly enumerate all of its own factual claims: an
-    empty or incomplete `material_claims` list fails closed.
-  * Every claim's `response_span` (when provided) must be an exact, unique,
-    non-overlapping substring of `response_text`.
+    semicolon-separated propositions, bullet/numbered items, parenthetical statements,
+    and compound clauses) while protecting decimals and common abbreviations.
+  * Every material claim MUST provide a non-empty `response_span` that is an exact,
+    unique, non-overlapping substring of `response_text` and consistent with `claim`.
+  * Substring containment is NEVER accepted for coverage: each factual unit must
+    match a verified claim span under exact normalized equality (ignoring only case,
+    bullet prefix, trailing punctuation, and repeated whitespace).
+  * If a model omits `response_span`, provides a partial span, or omits a factual unit
+    from `material_claims`, verification fails closed.
 - Mandatory evidence contract:
   * `evidence_by_citation` is mandatory and must be non-empty.
   * Quarantined, inactive-version, missing, or unreferenced citations fail closed.
@@ -43,8 +47,13 @@ _BULLET_PREFIX_RE = re.compile(r"^\s*(?:[-*•]+|\d+[.)])\s+")
 _ABBREV_RE = re.compile(r"\b(?:e\.g|i\.e|mr|mrs|ms|dr|vs|etc|inc|ltd|no|st)\.", re.IGNORECASE)
 _DECIMAL_RE = re.compile(r"(\d)\.(\d)")
 _SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?؟؛;])\s+")
-_COMPOUND_CLAUSE_RE = re.compile(
-    r"\s+(?:and\s+we\s+|and\s+you\s+|and\s+customers\s+|but\s+also\s+|however,\s*)\s*",
+_PARENTHETICAL_RE = re.compile(r"\(([^()]{4,})\)")
+
+_CONJUNCTION_SPLIT_RE = re.compile(
+    r"(?:,\s*|\s+)"
+    r"(?:and|but|yet|while|whereas|however|moreover|furthermore|additionally|also|nor|"
+    r"و|اما|ولی|همچنین|علاوه\s+بر\s+این)"
+    r"\s+",
     re.IGNORECASE,
 )
 
@@ -243,11 +252,28 @@ def is_permitted_non_factual(unit: str) -> bool:
     return _normalize_for_match(unit) in _PERMITTED_NON_FACTUAL
 
 
-def segment_response_units(response_text: str) -> list[str]:
-    """Conservatively split EN/FA response into factual verification units.
+def _split_compound_clauses(sentence: str) -> list[str]:
+    """Split compound clauses on coordinating conjunctions when both sides have >= 2 words."""
+    pieces: list[str] = []
+    start = 0
+    for match in _CONJUNCTION_SPLIT_RE.finditer(sentence):
+        left = sentence[start : match.start()].strip()
+        right = sentence[match.end() :].strip()
+        if len(left.split()) >= 2 and len(right.split()) >= 2:
+            pieces.append(left)
+            start = match.end()
+    tail = sentence[start:].strip()
+    if tail:
+        pieces.append(tail)
+    return pieces
 
-    Protects decimal numbers and common abbreviations, strips bullet prefixes, and
-    splits compound independent clauses conservatively.
+
+def segment_response_units(response_text: str) -> list[str]:
+    """Conservatively split EN/FA response into atomic factual verification units.
+
+    Protects decimal numbers and common abbreviations, strips bullet prefixes,
+    extracts parenthetical remarks, splits on sentence/semicolon boundaries, and
+    splits compound clauses on EN/FA coordinating conjunctions.
     """
     if not response_text or not response_text.strip():
         return []
@@ -259,16 +285,26 @@ def segment_response_units(response_text: str) -> list[str]:
         line = _BULLET_PREFIX_RE.sub("", raw_line).strip()
         if not line:
             continue
-        protected = _DECIMAL_RE.sub(rf"\1{dot_placeholder}\2", line)
+
+        # Extract parenthetical remarks conservatively as separate units.
+        parentheticals = [m.group(1).strip() for m in _PARENTHETICAL_RE.finditer(line)]
+        cleaned_line = _PARENTHETICAL_RE.sub("", line).strip()
+
+        protected = _DECIMAL_RE.sub(rf"\1{dot_placeholder}\2", cleaned_line)
         protected = _ABBREV_RE.sub(lambda m: m.group(0).replace(".", dot_placeholder), protected)
         for part in _SENTENCE_SPLIT_RE.split(protected):
             restored = part.replace(dot_placeholder, ".").strip()
             if not restored:
                 continue
-            sub_clauses = [c.strip() for c in _COMPOUND_CLAUSE_RE.split(restored) if c.strip()]
-            for clause in sub_clauses:
+            for clause in _split_compound_clauses(restored):
                 if clause and not is_permitted_non_factual(clause):
                     units.append(clause)
+
+        for paren in parentheticals:
+            for clause in _split_compound_clauses(paren):
+                if clause and not is_permitted_non_factual(clause):
+                    units.append(clause)
+
     return units
 
 
@@ -432,11 +468,11 @@ def verify_claim_against_excerpts(
     return not issues, issues
 
 
-def _validate_claim_spans(
+def _validate_required_claim_spans(
     response_text: str,
     raw_claims: list[dict[str, Any]],
 ) -> tuple[list[tuple[int, int]], list[str]]:
-    """Validate optional response_span substrings for existence, uniqueness & non-overlap."""
+    """Require exact, unique, non-overlapping response_span substrings on every claim."""
     intervals: list[tuple[int, int]] = []
     issues: list[str] = []
     seen_spans: set[str] = set()
@@ -444,9 +480,10 @@ def _validate_claim_spans(
     for raw_claim in raw_claims:
         if not isinstance(raw_claim, dict):
             continue
-        span = raw_claim.get("response_span")
-        if span is None:
+        if "response_span" not in raw_claim or raw_claim.get("response_span") is None:
+            issues.append("missing_claim_span")
             continue
+        span = raw_claim.get("response_span")
         if not isinstance(span, str) or not span.strip():
             issues.append("malformed_claim_span")
             continue
@@ -478,7 +515,7 @@ def verify_generated_response(
     evidence_by_citation: dict[str, dict[str, Any]],
     quarantined_citation_ids: set[str] | None = None,
 ) -> ResponseVerificationResult:
-    """Fail-closed response verification requiring full factual-unit claim coverage and evidence."""
+    """Fail-closed response verification requiring exact span coverage and mandatory evidence."""
     issues: list[str] = []
     claim_results: list[ClaimVerificationDetail] = []
     ref_set = set(referenced_citation_ids)
@@ -521,7 +558,12 @@ def verify_generated_response(
         combined_ref = "\n".join(ref_excerpts)
         combined_ref_lower = combined_ref.lower()
         resp_lower = response_text.lower()
-        resp_nums = _extract_numeric_facts(response_text)
+        # Strip bullet/numbered list prefixes before response-level numeric extraction
+        # so list markers like "1." and "2." are not treated as unsupported numeric facts.
+        stripped_resp = "\n".join(
+            _BULLET_PREFIX_RE.sub("", line) for line in response_text.splitlines()
+        )
+        resp_nums = _extract_numeric_facts(stripped_resp)
         ev_nums = _extract_numeric_facts(combined_ref)
         ev_raw = {n for n, _ in ev_nums}
         for num, unit in sorted(resp_nums):
@@ -534,17 +576,18 @@ def verify_generated_response(
             if term in resp_lower and term not in combined_ref_lower:
                 issues.append(f"unsupported_response_guarantee_term:{term}")
 
-    # Validate claim spans (existence, uniqueness, non-overlap).
     if not isinstance(material_claims, list):
         return ResponseVerificationResult(
             passed=False,
             issues=(*issues, "malformed_material_claims"),
         )
-    _intervals, span_issues = _validate_claim_spans(response_text, material_claims)
+
+    # Mandatory span validation (presence, exact substring, uniqueness, non-overlap).
+    _intervals, span_issues = _validate_required_claim_spans(response_text, material_claims)
     issues.extend(span_issues)
 
-    # Validate each model-supplied claim against resolved eligible evidence.
-    verified_claim_texts: list[str] = []
+    # Validate each claim independently against resolved eligible evidence.
+    verified_span_norms: set[str] = set()
     for raw_claim in material_claims:
         if not isinstance(raw_claim, dict):
             issues.append("malformed_material_claim")
@@ -564,10 +607,16 @@ def verify_generated_response(
         if not claim_text:
             c_issues.append("empty_material_claim")
 
+        if span_text is None:
+            c_issues.append("missing_claim_span")
+        elif response_text.find(span_text) == -1:
+            c_issues.append("claim_span_not_in_response")
+        elif claim_text and _normalize_for_match(claim_text) != _normalize_for_match(span_text):
+            c_issues.append("claim_text_span_mismatch")
+
         if not cids:
             c_issues.append("unsupported_material_claim")
         else:
-            valid_excerpts: list[str] = []
             for cid in cids:
                 if cid in quarantined_set:
                     c_issues.append(f"claim_cites_quarantined_evidence:{cid}")
@@ -593,12 +642,11 @@ def verify_generated_response(
                     )
                     if not single_ok:
                         c_issues.extend(single_issues)
-                valid_excerpts.append(excerpt_txt)
 
         if c_issues:
             issues.extend(c_issues)
-        else:
-            verified_claim_texts.append(_normalize_for_match(span_text or claim_text))
+        elif span_text is not None:
+            verified_span_norms.add(_normalize_for_match(span_text))
 
         claim_results.append(
             ClaimVerificationDetail(
@@ -610,7 +658,7 @@ def verify_generated_response(
             )
         )
 
-    # Application-enforced coverage: EVERY factual unit must be covered by a verified claim.
+    # Exact unit-to-span coverage: NO substring containment permitted.
     factual_units = segment_response_units(response_text)
     covered_count = 0
     if factual_units and not material_claims:
@@ -618,11 +666,7 @@ def verify_generated_response(
     else:
         for unit in factual_units:
             norm_unit = _normalize_for_match(unit)
-            unit_covered = any(
-                norm_unit == v_text or (v_text and (norm_unit in v_text or v_text in norm_unit))
-                for v_text in verified_claim_texts
-            )
-            if unit_covered:
+            if norm_unit in verified_span_norms:
                 covered_count += 1
             else:
                 issues.append(f"uncovered_factual_unit:{norm_unit[:48]}")
