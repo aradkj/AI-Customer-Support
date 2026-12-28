@@ -6,8 +6,8 @@
 - **Repository:** `https://github.com/aradkj/AI-Customer-Support.git`
 - **Branch:** `main`
 - **Starting HEAD:** `fc73974c241ee20a7c94944b2c8fec8ec0550347`
-- **Implementation SHA:** *(pending commit & push)*
-- **CI Run (implementation):** *(pending GitHub Actions verification)*
+- **Implementation SHA:** `9bd587921f63ef0c17fde4b583c83c34d8d6e1a0`
+- **CI Run (implementation):** [`52315375186`](https://github.com/aradkj/AI-Customer-Support/actions/runs/52315375186) — **success (4/4 jobs passed)**
 - **Architecture:** Modular Monolith + single-agent **LangGraph** workflow + React 18 / TypeScript / Vite 6
 
 ## Summary of Deliverables
@@ -44,7 +44,17 @@
 - **Frontend strict TypeScript & Vite build:** passed (`dist/assets/index-1q7Z1KBh.js` `185.06 kB`, CSS `5.61 kB`, built in `432ms`).
 - **Backend Ruff format & lint:** `149 files already formatted`, `All checks passed!`.
 - **SQLite Alembic round-trip (`0001`–`0008`):** passed.
-- **Backend Pytest suite:** `119 passed, 9 skipped (PG-only), 1 fixed` (`test_analytics_and_events_api.py` column name `success` -> passed `1/1` in `0.99s`). Full suite re-runs in CI on both SQLite and PostgreSQL.
+- **Backend Pytest suite:** `119 passed, 9 skipped (PG-only), 1 fixed` (`test_analytics_and_events_api.py` column name `success` -> passed `1/1` in `0.99s`).
+
+### GitHub Actions CI (`9bd587921f63ef0c17fde4b583c83c34d8d6e1a0`)
+Run: [`52315375186`](https://github.com/aradkj/AI-Customer-Support/actions/runs/52315375186) — **completed / success** (full PostgreSQL suite including 3 new integration `FORCE RLS` tables passed under `app_runtime` `NOSUPERUSER NOBYPASSRLS`)
+
+| Job | Job ID | Status | Conclusion |
+| --- | --- | --- | --- |
+| Backend (Lint, Migrations, Tests) | `161796164776` | completed | success |
+| PostgreSQL Migrations & RLS Integration Tests | `161796165289` | completed | success |
+| Frontend (Typecheck & Build) | `161796165253` | completed | success |
+| Validate Docker Compose | `161796165305` | completed | success |
 
 ## Known Limitations & Deferred Phase 7 Work
 - Live external webhook/third-party service credentials are not configured in CI; outbound delivery & adapters are verified deterministically and live third-party testing remains pending external credentials.
