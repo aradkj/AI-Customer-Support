@@ -108,7 +108,8 @@ export const api = {
   me: () => requestJson<UserProfile>("/api/v1/users/me"),
 
   // Organizations, Members & Invitations
-  listOrgs: () => requestJson<Organization[]>("/api/v1/organizations"),
+  listOrgs: () =>
+    requestJson<{ items: Organization[]; total: number }>("/api/v1/organizations"),
   createOrg: (name: string, slug: string) =>
     requestJson<Organization>("/api/v1/organizations", {
       method: "POST",

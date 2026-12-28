@@ -48,7 +48,8 @@ export function AuthOrgProvider({ children }: { children: React.ReactNode }) {
   }, [locale]);
 
   const refreshOrgs = useCallback(async () => {
-    const list = await api.listOrgs();
+    const res = await api.listOrgs();
+    const list = res.items ?? [];
     setOrgs(list);
     if (list.length > 0) {
       setActiveOrgIdState((prev) =>
