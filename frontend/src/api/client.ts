@@ -100,7 +100,7 @@ export const api = {
       body: JSON.stringify({ email, password }),
     }),
   register: (email: string, password: string, fullName: string) =>
-    requestJson<AuthTokenResponse>("/api/v1/auth/register", {
+    requestJson<UserProfile>("/api/v1/auth/register", {
       method: "POST",
       body: JSON.stringify({ email, password, full_name: fullName }),
     }),

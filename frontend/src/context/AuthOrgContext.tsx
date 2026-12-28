@@ -90,7 +90,8 @@ export function AuthOrgProvider({ children }: { children: React.ReactNode }) {
 
   const register = useCallback(
     async (email: string, password: string, fullName: string) => {
-      const res = await api.register(email, password, fullName);
+      await api.register(email, password, fullName);
+      const res = await api.login(email, password);
       setAccessToken(res.access_token);
       setUser(res.user);
       await refreshOrgs();
