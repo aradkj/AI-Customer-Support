@@ -98,31 +98,25 @@ jobs:
           alembic downgrade base
           alembic upgrade head
 
-      - name: Create non-superuser app, discovery owner, and webhook_worker roles for strict RLS verification
+      - name: Provision & reconcile roles using real docs/OPERATIONS/webhook-worker-roles.sql
         run: |
           python -c "
+          from pathlib import Path
           import psycopg
+          sql = Path('../docs/OPERATIONS/webhook-worker-roles.sql').read_text(encoding='utf-8')
           with psycopg.connect('postgresql://support:support@localhost:5432/support_platform_test', autocommit=True) as conn:
+              # Seed deliberately drifted roles to prove reconciliation fixes insecure state.
               conn.execute(\"DROP ROLE IF EXISTS webhook_worker\")
               conn.execute(\"DROP ROLE IF EXISTS app_runtime\")
-              conn.execute(\"CREATE ROLE app_runtime LOGIN PASSWORD 'app_runtime' NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE\")
-              conn.execute(\"GRANT USAGE ON SCHEMA public TO app_runtime\")
-              conn.execute(\"GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO app_runtime\")
-              conn.execute(\"GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO app_runtime\")
-              conn.execute(\"REVOKE ALL ON TABLE public.webhook_scheduler_state FROM app_runtime\")
-              conn.execute(\"DO \$\$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'webhook_discovery_owner') THEN CREATE ROLE webhook_discovery_owner NOLOGIN NOSUPERUSER BYPASSRLS NOCREATEDB NOCREATEROLE; END IF; END \$\$\")
-              conn.execute(\"GRANT USAGE ON SCHEMA public TO webhook_discovery_owner\")
-              conn.execute(\"GRANT SELECT (organization_id, status, terminal_failure, attempts, max_attempts, next_retry_at, lease_expires_at) ON TABLE public.webhook_deliveries TO webhook_discovery_owner\")
-              conn.execute(\"GRANT SELECT, UPDATE ON TABLE public.webhook_scheduler_state TO webhook_discovery_owner\")
-              conn.execute(\"ALTER FUNCTION public.webhook_worker_discover_due_orgs(timestamptz, integer) OWNER TO webhook_discovery_owner\")
-              conn.execute(\"REVOKE ALL ON FUNCTION public.webhook_worker_discover_due_orgs(timestamptz, integer) FROM PUBLIC\")
-              conn.execute(\"CREATE ROLE webhook_worker LOGIN PASSWORD 'webhook_worker' NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE\")
-              conn.execute(\"GRANT USAGE ON SCHEMA public TO webhook_worker\")
-              conn.execute(\"GRANT SELECT, UPDATE ON TABLE public.webhook_deliveries TO webhook_worker\")
-              conn.execute(\"GRANT SELECT, UPDATE ON TABLE public.integration_instances TO webhook_worker\")
-              conn.execute(\"GRANT INSERT ON TABLE public.audit_events TO webhook_worker\")
-              conn.execute(\"REVOKE ALL ON TABLE public.webhook_scheduler_state FROM webhook_worker\")
-              conn.execute(\"GRANT EXECUTE ON FUNCTION public.webhook_worker_discover_due_orgs(timestamptz, integer) TO webhook_worker\")
+              conn.execute(\"DO \$\$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'webhook_discovery_owner') THEN CREATE ROLE webhook_discovery_owner LOGIN SUPERUSER BYPASSRLS; ELSE ALTER ROLE webhook_discovery_owner LOGIN BYPASSRLS; END IF; END \$\$\")
+              conn.execute(\"CREATE ROLE app_runtime LOGIN PASSWORD 'app_runtime' NOSUPERUSER BYPASSRLS\")
+              conn.execute(\"CREATE ROLE webhook_worker LOGIN PASSWORD 'webhook_worker' NOSUPERUSER BYPASSRLS\")
+              conn.execute(\"GRANT webhook_discovery_owner TO webhook_worker\")
+              # First execution: reconciles drift, transfers ownership with temp CREATE, verifies catalog.
+              conn.execute(sql)
+              # Second execution: proves full idempotency and passing catalog checks.
+              conn.execute(sql)
+              print('VERIFIED: docs/OPERATIONS/webhook-worker-roles.sql executed twice (reconcile + idempotent rerun).')
           "
 
       - name: Run full Pytest suite including PostgreSQL RLS tests (non-superuser role)

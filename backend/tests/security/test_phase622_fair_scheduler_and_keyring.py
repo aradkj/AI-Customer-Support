@@ -339,3 +339,71 @@ def test_concurrent_scheduler_init_empty_table_no_integrity_error(db_session: Se
         with sf() as check:
             rows = check.execute(text("SELECT id FROM webhook_scheduler_state")).all()
             assert rows == [("default",)]
+
+
+@pytest.mark.integration
+def test_pg_provisioning_catalog_invariants_under_worker_connection() -> None:
+    """Verify actual catalog ACLs, ownership, membership & FORCE RLS from the real SQL script."""
+    worker_url = os.environ.get("WEBHOOK_WORKER_DATABASE_URL", "")
+    if not worker_url.startswith("postgresql"):
+        pytest.skip("PostgreSQL-only catalog verification test")
+
+    worker_engine = create_engine(worker_url, pool_pre_ping=True)
+    with worker_engine.connect() as conn:
+        # 1. Exact attributes for webhook_worker
+        row = conn.execute(
+            text(
+                "SELECT rolcanlogin, rolsuper, rolbypassrls, rolcreatedb, rolcreaterole "
+                "FROM pg_roles WHERE rolname = 'webhook_worker'"
+            )
+        ).one()
+        assert row == (True, False, False, False, False)
+
+        # 2. Function owner is webhook_discovery_owner, PUBLIC has no EXECUTE, worker has EXECUTE
+        fn_owner, has_exec, public_exec = conn.execute(
+            text(
+                "SELECT pg_get_userbyid(p.proowner), "
+                "       has_function_privilege('webhook_worker', p.oid, 'EXECUTE'), "
+                "       EXISTS (SELECT 1 FROM aclexplode(COALESCE(p.proacl, ARRAY[]::aclitem[])) a "
+                "               WHERE a.grantee = 0 AND a.privilege_type = 'EXECUTE') "
+                "FROM pg_proc p "
+                "WHERE p.oid = 'public.webhook_worker_discover_due_orgs(timestamptz,integer)'"
+                "::regprocedure"
+            )
+        ).one()
+        assert fn_owner == "webhook_discovery_owner"
+        assert has_exec is True
+        assert public_exec is False
+
+        # 3. Neither worker nor discovery owner retains CREATE on public
+        assert (
+            conn.execute(
+                text("SELECT has_schema_privilege('webhook_worker', 'public', 'CREATE')")
+            ).scalar_one()
+            is False
+        )
+        assert (
+            conn.execute(
+                text("SELECT has_schema_privilege('webhook_discovery_owner', 'public', 'CREATE')")
+            ).scalar_one()
+            is False
+        )
+
+        # 4. Worker cannot SET ROLE to owner or access webhook_scheduler_state
+        with pytest.raises(ProgrammingError):
+            conn.execute(text("SET ROLE webhook_discovery_owner"))
+        conn.rollback()
+        with pytest.raises(ProgrammingError):
+            conn.execute(text("SELECT * FROM public.webhook_scheduler_state"))
+        conn.rollback()
+
+        # 5. FORCE RLS verified on core tenant-owned tables
+        for tbl in ("public.webhook_deliveries", "public.integration_instances", "public.tickets"):
+            rls, force_rls = conn.execute(
+                text(
+                    "SELECT relrowsecurity, relforcerowsecurity FROM pg_class "
+                    "WHERE oid = to_regclass(:t)"
+                ),
+                {"t": tbl},
+            ).one()
+            assert rls is True and force_rls is True
