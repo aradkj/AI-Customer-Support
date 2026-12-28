@@ -40,11 +40,15 @@ test("end-to-end auth, org isolation, ticketing, internal notes, integrations & 
   expect(org2Res.ok()).toBeTruthy();
 
   // Re-login so AuthOrgContext loads both real orgs
+  const org1Json = (await org1Res.json()) as { id: string };
+  const org2Json = (await org2Res.json()) as { id: string };
   await page.getByRole("button", { name: "Sign Out" }).click();
   await page.getByLabel("Email").fill(email);
   await page.getByLabel("Password").fill(password);
   await page.getByRole("button", { name: "Sign In" }).click();
   await expect(page.getByLabel("Organization")).toBeVisible();
+  // Explicitly select Org One (list_accessible_organizations orders by created_at DESC)
+  await page.getByLabel("Organization").selectOption(org1Json.id);
 
   // B. Customer Support Chat: create conversation & send message
   await page.getByRole("button", { name: "Support Chat" }).click();
@@ -76,7 +80,6 @@ test("end-to-end auth, org isolation, ticketing, internal notes, integrations & 
   await expect(page.getByText("E2E_SECRET_INTERNAL_NOTE")).toHaveCount(0);
 
   // D. Switch to Org Two -> verify Org One ticket does NOT leak
-  const org2Json = (await org2Res.json()) as { id: string };
   await page.getByLabel("Organization").selectOption(org2Json.id);
   await expect(page.getByText("SUP-000001")).toHaveCount(0);
 
