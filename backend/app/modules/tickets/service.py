@@ -4,7 +4,7 @@ import re
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import or_, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -25,6 +25,7 @@ from app.modules.agent.models import ConversationMessage
 from app.modules.audit.service import AuditService
 from app.modules.auth.models import User
 from app.modules.organizations.models import OrganizationMembership
+from app.modules.organizations.permissions import Permission, has_permission
 from app.modules.tickets.models import (
     Ticket,
     TicketAssignmentHistory,
@@ -186,11 +187,51 @@ class TicketService:
     def __init__(self, *, audit_service: AuditService | None = None) -> None:
         self._audit = audit_service or AuditService()
 
-    def _next_ticket_number(self, session: Session, organization_id: str) -> str:
-        count = session.execute(
-            select(func.count(Ticket.id)).where(Ticket.organization_id == organization_id)
+    def _allocate_ticket_number(self, session: Session, organization_id: str) -> str:
+        """Atomically allocate the next sequential per-organization ticket number.
+
+        Uses a single ``INSERT ... ON CONFLICT DO UPDATE ... RETURNING`` statement
+        compatible with both PostgreSQL (row-locked under READ COMMITTED) and SQLite 3.35+.
+        Rolls back transactionally if ticket insertion fails.
+        """
+        now = _utc_now()
+        allocated = session.execute(
+            text(
+                """
+                INSERT INTO ticket_counters (organization_id, next_number, updated_at)
+                VALUES (:org_id, 2, :now)
+                ON CONFLICT (organization_id) DO UPDATE
+                SET next_number = ticket_counters.next_number + 1,
+                    updated_at = EXCLUDED.updated_at
+                RETURNING next_number - 1
+                """
+            ),
+            {"org_id": organization_id, "now": now},
         ).scalar_one()
-        return f"SUP-{int(count) + 1:06d}"
+        return f"SUP-{int(allocated):06d}"
+
+    def _require_actor_permission(
+        self,
+        session: Session,
+        *,
+        organization_id: str,
+        actor: User,
+        permission: Permission,
+    ) -> OrganizationMembership:
+        """Enforce RBAC at the service/domain boundary (fail closed if membership missing)."""
+        membership = session.execute(
+            select(OrganizationMembership).where(
+                OrganizationMembership.organization_id == organization_id,
+                OrganizationMembership.user_id == actor.id,
+                OrganizationMembership.status == MembershipStatus.ACTIVE.value,
+            )
+        ).scalar_one_or_none()
+        if membership is None or not has_permission(OrgRole(membership.role), permission):
+            raise ForbiddenError(
+                f"Missing required permission: {permission.value}.",
+                code="permission_denied",
+            )
+        return membership
 
     def _assert_not_closed(self, ticket: Ticket) -> None:
         if ticket.status == TicketStatus.CLOSED.value:
@@ -296,9 +337,22 @@ class TicketService:
         norm_cat = normalize_category(category)
         cust_id = customer_user_id or actor.id
 
+        if conversation_id is not None:
+            existing_active = session.execute(
+                select(Ticket).where(
+                    Ticket.organization_id == organization_id,
+                    Ticket.active_conversation_lock == conversation_id,
+                )
+            ).scalar_one_or_none()
+            if existing_active is not None:
+                raise ConflictError(
+                    "An active ticket already exists for this conversation.",
+                    code="active_conversation_ticket_conflict",
+                )
+
         ticket = Ticket(
             organization_id=organization_id,
-            ticket_number=self._next_ticket_number(session, organization_id),
+            ticket_number=self._allocate_ticket_number(session, organization_id),
             customer_user_id=cust_id,
             conversation_id=conversation_id,
             active_conversation_lock=conversation_id if conversation_id else None,
@@ -312,7 +366,14 @@ class TicketService:
             last_modified_by_user_id=actor.id,
         )
         session.add(ticket)
-        session.flush()
+        try:
+            session.flush()
+        except IntegrityError as exc:
+            session.rollback()
+            raise ConflictError(
+                "An active ticket already exists for this conversation.",
+                code="active_conversation_ticket_conflict",
+            ) from exc
 
         session.add(
             TicketMessage(
@@ -425,7 +486,7 @@ class TicketService:
         try:
             ticket = Ticket(
                 organization_id=organization_id,
-                ticket_number=self._next_ticket_number(session, organization_id),
+                ticket_number=self._allocate_ticket_number(session, organization_id),
                 customer_user_id=customer_user_id,
                 conversation_id=conversation_id,
                 active_conversation_lock=conversation_id,
@@ -523,9 +584,16 @@ class TicketService:
         if ticket.status == TicketStatus.OPEN.value:
             values["status"] = TicketStatus.ASSIGNED.value
 
-        updated = self._atomic_bump_version(
-            session, ticket=ticket, expected_version=expected_version, values=values
-        )
+        try:
+            updated = self._atomic_bump_version(
+                session, ticket=ticket, expected_version=expected_version, values=values
+            )
+        except IntegrityError as exc:
+            session.rollback()
+            raise ConflictError(
+                "Another active ticket already exists for this conversation.",
+                code="active_conversation_ticket_conflict",
+            ) from exc
         session.add(
             TicketAssignmentHistory(
                 organization_id=organization_id,
@@ -576,9 +644,16 @@ class TicketService:
         if ticket.status == TicketStatus.ASSIGNED.value:
             values["status"] = TicketStatus.OPEN.value
 
-        updated = self._atomic_bump_version(
-            session, ticket=ticket, expected_version=expected_version, values=values
-        )
+        try:
+            updated = self._atomic_bump_version(
+                session, ticket=ticket, expected_version=expected_version, values=values
+            )
+        except IntegrityError as exc:
+            session.rollback()
+            raise ConflictError(
+                "Another active ticket already exists for this conversation.",
+                code="active_conversation_ticket_conflict",
+            ) from exc
         session.add(
             TicketAssignmentHistory(
                 organization_id=organization_id,
@@ -648,9 +723,16 @@ class TicketService:
                 values["active_conversation_lock"] = ticket.conversation_id
             action = "ticket.reopened"
 
-        updated = self._atomic_bump_version(
-            session, ticket=ticket, expected_version=expected_version, values=values
-        )
+        try:
+            updated = self._atomic_bump_version(
+                session, ticket=ticket, expected_version=expected_version, values=values
+            )
+        except IntegrityError as exc:
+            session.rollback()
+            raise ConflictError(
+                "Another active ticket already exists for this conversation.",
+                code="active_conversation_ticket_conflict",
+            ) from exc
         session.add(
             TicketMessage(
                 organization_id=organization_id,
@@ -771,10 +853,31 @@ class TicketService:
         idempotency_key: str | None = None,
         expected_version: int | None = None,
     ) -> tuple[Ticket, TicketEscalation, bool]:
-        """Escalate a ticket idempotently (records priority/assignee changes & audit)."""
+        """Escalate a ticket idempotently (enforces RBAC, lifecycle matrix & atomicity)."""
         apply_db_tenant_context(session, org_id=organization_id, bypass_rls=False)
         ticket = self.get_ticket(session, organization_id=organization_id, ticket_id=ticket_id)
-        self._assert_not_closed(ticket)
+
+        # Enforce assignment permission at the service boundary BEFORE any mutation or audit.
+        if new_assignee_id is not None:
+            self._require_actor_permission(
+                session,
+                organization_id=organization_id,
+                actor=actor,
+                permission=Permission.TICKET_ASSIGN,
+            )
+
+        # Enforce authoritative lifecycle policy (never silently reopen resolved/closed tickets).
+        current = TicketStatus(ticket.status)
+        if current == TicketStatus.CLOSED:
+            raise ConflictError(
+                "Closed tickets cannot be modified; reopen explicitly first.",
+                code="ticket_closed",
+            )
+        if current == TicketStatus.RESOLVED:
+            raise ConflictError(
+                "Resolved tickets must be explicitly reopened before escalation.",
+                code="ticket_resolved_requires_reopen",
+            )
 
         if idempotency_key:
             existing = session.execute(
@@ -787,13 +890,21 @@ class TicketService:
             if existing is not None:
                 return ticket, existing, False
 
+        target_status = TicketStatus.WAITING_FOR_INTERNAL_REVIEW
+        if current != target_status and not is_valid_transition(current, target_status):
+            raise ConflictError(
+                f"Invalid ticket status transition: {current.value} -> {target_status.value}.",
+                code="invalid_ticket_transition",
+            )
+
         prev_priority = ticket.priority
         prev_assignee = ticket.assigned_to_user_id
         values: dict[str, Any] = {
             "priority": new_priority.value,
-            "status": TicketStatus.WAITING_FOR_INTERNAL_REVIEW.value,
             "last_modified_by_user_id": actor.id,
         }
+        if current != target_status:
+            values["status"] = target_status.value
         if new_assignee_id is not None:
             self._validate_operator_assignee(
                 session, organization_id=organization_id, assignee_user_id=new_assignee_id
@@ -854,8 +965,26 @@ class TicketService:
                 "new_assignee_id": new_assignee_id or prev_assignee,
             },
         )
-        session.flush()
-        session.commit()
+        try:
+            session.flush()
+            session.commit()
+        except IntegrityError:
+            session.rollback()
+            apply_db_tenant_context(session, org_id=organization_id, bypass_rls=False)
+            if idempotency_key:
+                winner = session.execute(
+                    select(TicketEscalation).where(
+                        TicketEscalation.organization_id == organization_id,
+                        TicketEscalation.ticket_id == ticket_id,
+                        TicketEscalation.idempotency_key == idempotency_key,
+                    )
+                ).scalar_one_or_none()
+                if winner is not None:
+                    refreshed = self.get_ticket(
+                        session, organization_id=organization_id, ticket_id=ticket_id
+                    )
+                    return refreshed, winner, False
+            raise
         return updated, esc, True
 
     def add_message(

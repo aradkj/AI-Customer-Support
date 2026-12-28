@@ -5,7 +5,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.core.errors import NotFoundError
+from app.core.errors import ForbiddenError, NotFoundError
 from app.core.types import TicketMessageType, TicketPriority, TicketSource, TicketStatus
 from app.modules.agent.models import Conversation
 from app.modules.organizations.dependencies import OrgAccessContext, require_org_permission
@@ -428,6 +428,13 @@ def escalate_ticket(
     ctx: OrgAccessContext = Depends(require_org_permission(Permission.TICKET_ESCALATE)),
     db: Session = Depends(get_db),
 ) -> TicketResponse:
+    if payload.new_assignee_id is not None and not has_permission(
+        ctx.role, Permission.TICKET_ASSIGN
+    ):
+        raise ForbiddenError(
+            "Missing required permission: ticket:assign.",
+            code="permission_denied",
+        )
     ticket, _esc, _created = _get_service().escalate_ticket(
         db,
         organization_id=ctx.organization.id,

@@ -26,6 +26,24 @@ def _utc_now() -> datetime:
     return datetime.now(UTC)
 
 
+class TicketCounter(Base):
+    """Atomic per-organization sequential ticket-number counter."""
+
+    __tablename__ = "ticket_counters"
+
+    organization_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("organizations.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    next_number: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=_utc_now, onupdate=_utc_now
+    )
+
+    __table_args__ = (CheckConstraint("next_number >= 1", name="ck_ticket_counters_positive"),)
+
+
 class Ticket(Base):
     """Tenant-isolated support ticket with optimistic concurrency & idempotent handoff lock."""
 

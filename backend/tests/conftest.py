@@ -62,6 +62,7 @@ def client(test_settings: Settings) -> Generator[TestClient, None, None]:
                 "ticket_assignment_history",
                 "ticket_messages",
                 "tickets",
+                "ticket_counters",
                 "agent_executions",
                 "conversation_messages",
                 "conversations",
