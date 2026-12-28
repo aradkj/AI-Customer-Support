@@ -288,6 +288,7 @@ def test_retry_sends_exact_original_payload_and_enforces_next_retry_at(
         resolve_dns=False,
     )
     assert d_forced.status == "delivered"
+    apply_db_tenant_context(db_session, org_id=org_id, bypass_rls=False)
     audit = (
         db_session.execute(
             select(AuditEvent).where(AuditEvent.action == "integration.delivery_force_retried")
