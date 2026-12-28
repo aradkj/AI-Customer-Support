@@ -34,6 +34,12 @@ class Permission(StrEnum):
     AI_CONFIG_UPDATE = "ai_config:update"
     AI_USAGE_READ = "ai_usage:read"
     AI_REINDEX = "ai:reindex"
+    TICKET_CUSTOMER_READ = "ticket:customer_read"
+    TICKET_CUSTOMER_WRITE = "ticket:customer_write"
+    TICKET_READ = "ticket:read"
+    TICKET_MANAGE = "ticket:manage"
+    TICKET_ASSIGN = "ticket:assign"
+    TICKET_ESCALATE = "ticket:escalate"
 
 
 ROLE_RANK: dict[OrgRole, int] = {
@@ -53,6 +59,8 @@ ROLE_PERMISSIONS: dict[OrgRole, frozenset[Permission]] = {
             Permission.KNOWLEDGE_READ,
             Permission.DOCUMENT_READ,
             Permission.RETRIEVAL_QUERY,
+            Permission.TICKET_CUSTOMER_READ,
+            Permission.TICKET_CUSTOMER_WRITE,
         }
     ),
     OrgRole.SUPPORT_AGENT: frozenset(
@@ -63,6 +71,11 @@ ROLE_PERMISSIONS: dict[OrgRole, frozenset[Permission]] = {
             Permission.KNOWLEDGE_READ,
             Permission.DOCUMENT_READ,
             Permission.RETRIEVAL_QUERY,
+            Permission.TICKET_CUSTOMER_READ,
+            Permission.TICKET_CUSTOMER_WRITE,
+            Permission.TICKET_READ,
+            Permission.TICKET_MANAGE,
+            Permission.TICKET_ESCALATE,
         }
     ),
     OrgRole.SUPERVISOR: frozenset(
@@ -78,6 +91,12 @@ ROLE_PERMISSIONS: dict[OrgRole, frozenset[Permission]] = {
             Permission.RETRIEVAL_QUERY,
             Permission.AI_CONFIG_READ,
             Permission.AI_USAGE_READ,
+            Permission.TICKET_CUSTOMER_READ,
+            Permission.TICKET_CUSTOMER_WRITE,
+            Permission.TICKET_READ,
+            Permission.TICKET_MANAGE,
+            Permission.TICKET_ASSIGN,
+            Permission.TICKET_ESCALATE,
         }
     ),
     OrgRole.ORG_ADMIN: frozenset(
@@ -105,6 +124,12 @@ ROLE_PERMISSIONS: dict[OrgRole, frozenset[Permission]] = {
             Permission.AI_CONFIG_UPDATE,
             Permission.AI_USAGE_READ,
             Permission.AI_REINDEX,
+            Permission.TICKET_CUSTOMER_READ,
+            Permission.TICKET_CUSTOMER_WRITE,
+            Permission.TICKET_READ,
+            Permission.TICKET_MANAGE,
+            Permission.TICKET_ASSIGN,
+            Permission.TICKET_ESCALATE,
         }
     ),
     OrgRole.OWNER: frozenset(
@@ -135,6 +160,12 @@ ROLE_PERMISSIONS: dict[OrgRole, frozenset[Permission]] = {
             Permission.AI_CONFIG_UPDATE,
             Permission.AI_USAGE_READ,
             Permission.AI_REINDEX,
+            Permission.TICKET_CUSTOMER_READ,
+            Permission.TICKET_CUSTOMER_WRITE,
+            Permission.TICKET_READ,
+            Permission.TICKET_MANAGE,
+            Permission.TICKET_ASSIGN,
+            Permission.TICKET_ESCALATE,
         }
     ),
 }

@@ -176,7 +176,9 @@ def send_message(
     if conv is None:
         raise NotFoundError("Conversation not found.", code="conversation_not_found")
 
-    cust_msg, asst_msg, execution = _get_agent_service(request).handle_customer_message(
+    cust_msg, asst_msg, execution, handoff = _get_agent_service(
+        request
+    ).handle_customer_message_with_handoff(
         db,
         organization=ctx.organization,
         conversation=conv,
@@ -187,6 +189,10 @@ def send_message(
         customer_message=MessageResponse.model_validate(cust_msg, from_attributes=True),
         assistant_message=MessageResponse.model_validate(asst_msg, from_attributes=True),
         execution=AgentExecutionResponse.model_validate(execution, from_attributes=True),
+        handoff_ticket_id=handoff.get("handoff_ticket_id"),  # type: ignore[arg-type]
+        handoff_ticket_number=handoff.get("handoff_ticket_number"),  # type: ignore[arg-type]
+        handoff_ticket_created=bool(handoff.get("handoff_ticket_created", False)),
+        ticket_creation_status=handoff.get("ticket_creation_status"),  # type: ignore[arg-type]
     )
 
 

@@ -270,3 +270,57 @@ class MessageRole(StrEnum):
     ASSISTANT = "assistant"
     INTERNAL_NOTE = "internal_note"
     SYSTEM = "system"
+
+
+class TicketStatus(StrEnum):
+    """Explicit lifecycle statuses for a support ticket."""
+
+    OPEN = "open"
+    ASSIGNED = "assigned"
+    IN_PROGRESS = "in_progress"
+    WAITING_FOR_CUSTOMER = "waiting_for_customer"
+    WAITING_FOR_INTERNAL_REVIEW = "waiting_for_internal_review"
+    RESOLVED = "resolved"
+    CLOSED = "closed"
+
+
+class TicketPriority(StrEnum):
+    """Support ticket priority levels."""
+
+    LOW = "low"
+    NORMAL = "normal"
+    HIGH = "high"
+    URGENT = "urgent"
+
+
+class TicketSource(StrEnum):
+    """Origin channel of a support ticket."""
+
+    CUSTOMER = "customer"
+    AI_HANDOFF = "ai_handoff"
+    OPERATOR = "operator"
+    API = "api"
+
+
+class HandoffReason(StrEnum):
+    """Typed reason codes for AI-to-human handoff escalation."""
+
+    CUSTOMER_REQUESTED_HUMAN = "customer_requested_human"
+    INSUFFICIENT_EVIDENCE = "insufficient_evidence"
+    CONTRADICTORY_EVIDENCE = "contradictory_evidence"
+    OUTDATED_EVIDENCE = "outdated_evidence"
+    PROMPT_INJECTION_CONCERN = "prompt_injection_concern"
+    HIGH_RISK_REQUEST = "high_risk_request"
+    RESPONSE_VERIFICATION_FAILURE = "response_verification_failure"
+    PROVIDER_FAILURE = "provider_failure"
+    UNSAFE_REQUEST = "unsafe_request"
+    OTHER = "other"
+
+
+class TicketMessageType(StrEnum):
+    """Visibility-enforced message types within a ticket."""
+
+    CUSTOMER_REPLY = "customer_reply"
+    OPERATOR_REPLY = "operator_reply"
+    INTERNAL_NOTE = "internal_note"
+    SYSTEM_EVENT = "system_event"

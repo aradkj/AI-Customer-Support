@@ -72,6 +72,10 @@ Live embeddings use `EMBEDDING_PROVIDER=ollama` with a dedicated embedding model
 
 Single-agent **LangGraph** workflow with multilingual (EN/FA) intent/language/risk classification, prompt-injection defense, organization-scoped Phase 2 RAG retrieval, evidence sufficiency/contradiction/staleness verification, privacy-enforced Phase 3 provider routing, citation & action-claim verification, safe abstention/clarification, and human-handoff recommendation.
 
+### Phase 5 API Overview (Ticketing & Human Handoff)
+- **Customer**: `GET /api/v1/organizations/{org_id}/tickets/my`, `POST .../tickets`, `GET .../{id}`, `GET/POST .../{id}/messages`, `POST .../{id}/reopen`
+- **Operator**: `GET .../tickets` (filters/pagination/search), `GET .../{id}/history`, `POST .../{id}/assign`, `POST .../{id}/unassign`, `POST .../{id}/status`, `PATCH .../{id}/priority`, `PATCH .../{id}/category`, `POST .../{id}/escalate`, `POST .../{id}/internal-notes`, `POST .../{id}/reply`, `POST .../{id}/resolve`, `POST .../{id}/close`
+
 ### Frontend
 
 ```bash

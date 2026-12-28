@@ -78,3 +78,7 @@ class SendMessageResponse(BaseModel):
     customer_message: MessageResponse
     assistant_message: MessageResponse
     execution: AgentExecutionResponse
+    handoff_ticket_id: str | None = None
+    handoff_ticket_number: str | None = None
+    handoff_ticket_created: bool = False
+    ticket_creation_status: str | None = None

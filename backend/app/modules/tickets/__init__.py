@@ -1,1 +1,1 @@
-"""Ticket lifecycle, escalation, and human handoff module (Phase 5)."""
+"""Ticketing & human handoff subsystem."""

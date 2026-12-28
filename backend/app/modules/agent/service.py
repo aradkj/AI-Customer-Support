@@ -9,7 +9,7 @@ from app.core.config import Settings
 from app.core.errors import ConflictError, NotFoundError
 from app.core.logging import request_id_ctx
 from app.core.tenant import apply_db_tenant_context
-from app.core.types import AuditOutcome, ConversationStatus, MessageRole
+from app.core.types import AgentOutcome, AuditOutcome, ConversationStatus, MessageRole
 from app.modules.agent.graph import build_support_agent_graph
 from app.modules.agent.models import AgentExecution, Conversation, ConversationMessage
 from app.modules.agent.safety import APPROVED_HISTORY_ROLES
@@ -19,6 +19,7 @@ from app.modules.auth.models import User
 from app.modules.knowledge.retrieval import HybridRetrievalService
 from app.modules.organizations.models import Organization
 from app.modules.providers.router_service import ModelRouterService, get_or_default_ai_config
+from app.modules.tickets.service import TicketService, map_agent_outcome_to_handoff_reason
 
 
 class SupportAgentService:
@@ -79,6 +80,24 @@ class SupportAgentService:
         actor: User,
         message_text: str,
     ) -> tuple[ConversationMessage, ConversationMessage, AgentExecution]:
+        cust, asst, execution, _handoff = self.handle_customer_message_with_handoff(
+            session,
+            organization=organization,
+            conversation=conversation,
+            actor=actor,
+            message_text=message_text,
+        )
+        return cust, asst, execution
+
+    def handle_customer_message_with_handoff(
+        self,
+        session: Session,
+        *,
+        organization: Organization,
+        conversation: Conversation,
+        actor: User,
+        message_text: str,
+    ) -> tuple[ConversationMessage, ConversationMessage, AgentExecution, dict[str, object]]:
         if conversation.status == ConversationStatus.CLOSED.value:
             raise ConflictError(
                 "Cannot submit a new message to a closed conversation.",
@@ -233,5 +252,71 @@ class SupportAgentService:
             },
         )
         session.flush()
+        execution_id = execution.id
+        conv_subject = conv_row.subject if conv_row is not None else ""
+        conv_owner_id = conv_row.owner_user_id if conv_row is not None else actor_id
+        exec_outcome = execution.outcome
+        exec_ev_outcome = execution.evidence_outcome
+        exec_handoff = execution.handoff_recommended
+        exec_handoff_reason = execution.handoff_reason
+        exec_inj = execution.prompt_injection_detected
+        exec_citations = list(execution.citations_json or [])
+        exec_diag = dict(execution.diagnostics_json or {})
         session.commit()
-        return customer_msg, assistant_msg, execution
+
+        handoff_info: dict[str, object] = {
+            "handoff_ticket_id": None,
+            "handoff_ticket_number": None,
+            "handoff_ticket_created": False,
+            "ticket_creation_status": None,
+        }
+        needs_handoff = exec_handoff or exec_outcome in {
+            AgentOutcome.HANDOFF_RECOMMENDED.value,
+            AgentOutcome.ABSTAINED.value,
+        }
+        if needs_handoff:
+            reason_enum = map_agent_outcome_to_handoff_reason(
+                outcome=exec_outcome,
+                evidence_outcome=exec_ev_outcome,
+                risk_reasons=list(exec_diag.get("risk_reasons") or []),  # type: ignore[arg-type]
+                prompt_injection_detected=exec_inj,
+                verification_issues=list(exec_diag.get("verification_issues") or []),  # type: ignore[arg-type]
+                handoff_reason_text=exec_handoff_reason,
+            )
+            summary = (
+                f"AI outcome: {exec_outcome}; evidence: {exec_ev_outcome}; "
+                f"reason: {reason_enum.value}."
+            )
+            try:
+                ticket, created = TicketService(
+                    audit_service=self._audit
+                ).create_or_get_handoff_ticket(
+                    session,
+                    organization_id=org_id,
+                    conversation_id=conv_id,
+                    customer_user_id=conv_owner_id,
+                    actor=actor,
+                    agent_execution_id=execution_id,
+                    subject=conv_subject or "AI Support Handoff",
+                    description=message_text.strip(),
+                    handoff_reason=reason_enum,
+                    handoff_summary=summary,
+                    evidence_refs=exec_citations,
+                )
+                handoff_info = {
+                    "handoff_ticket_id": ticket.id,
+                    "handoff_ticket_number": ticket.ticket_number,
+                    "handoff_ticket_created": created,
+                    "ticket_creation_status": "created" if created else "reused",
+                }
+            except Exception:
+                session.rollback()
+                apply_db_tenant_context(session, org_id=org_id, bypass_rls=False)
+                handoff_info = {
+                    "handoff_ticket_id": None,
+                    "handoff_ticket_number": None,
+                    "handoff_ticket_created": False,
+                    "ticket_creation_status": "failed",
+                }
+
+        return customer_msg, assistant_msg, execution, handoff_info

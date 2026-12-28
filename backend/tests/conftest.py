@@ -20,6 +20,7 @@ from app.modules.documents import models as _doc_models  # noqa: F401
 from app.modules.knowledge import models as _knowledge_models  # noqa: F401
 from app.modules.organizations import models as _org_models  # noqa: F401
 from app.modules.providers import models as _provider_models  # noqa: F401
+from app.modules.tickets import models as _ticket_models  # noqa: F401
 
 
 @pytest.fixture
@@ -57,6 +58,10 @@ def client(test_settings: Settings) -> Generator[TestClient, None, None]:
         with engine.begin() as conn:
             conn.execute(text("SELECT set_config('app.rls_bypass', 'true', true)"))
             for tbl in (
+                "ticket_escalations",
+                "ticket_assignment_history",
+                "ticket_messages",
+                "tickets",
                 "agent_executions",
                 "conversation_messages",
                 "conversations",

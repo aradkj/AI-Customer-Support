@@ -13,6 +13,7 @@ from app.modules.organizations.router import invitations_router
 from app.modules.organizations.router import router as organizations_router
 from app.modules.providers.router import admin_router as providers_admin_router
 from app.modules.providers.router import org_router as providers_org_router
+from app.modules.tickets.router import router as tickets_router
 
 api_v1_router = APIRouter()
 api_v1_router.include_router(health_router)
@@ -26,3 +27,4 @@ api_v1_router.include_router(knowledge_router)
 api_v1_router.include_router(providers_admin_router)
 api_v1_router.include_router(providers_org_router)
 api_v1_router.include_router(agent_router)
+api_v1_router.include_router(tickets_router)
