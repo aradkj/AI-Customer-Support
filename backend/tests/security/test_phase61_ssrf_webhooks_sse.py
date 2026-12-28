@@ -13,6 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.errors import ConflictError, ValidationAppError
+from app.core.tenant import apply_db_tenant_context
 from app.modules.events.bus import InMemoryEventBus
 from app.modules.integrations.models import WebhookReplayNonce
 from app.modules.integrations.security import (
@@ -232,6 +233,7 @@ def test_inbound_size_limit_disabled_integration_rotation_and_retry(
     assert delivery.attempts == 1
     assert delivery.next_retry_at is not None
 
+    apply_db_tenant_context(db_session, org_id=org_id, bypass_rls=False)
     delivery.next_retry_at = datetime.now(UTC) - timedelta(seconds=1)
     db_session.commit()
 

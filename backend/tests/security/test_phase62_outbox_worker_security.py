@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.config import Settings
 from app.core.errors import ConflictError, ValidationAppError
+from app.core.tenant import apply_db_tenant_context
 from app.core.types import TicketMessageType, TicketPriority, TicketStatus
 from app.modules.audit.models import AuditEvent
 from app.modules.auth.models import User
@@ -245,6 +246,7 @@ def test_retry_sends_exact_original_payload_and_enforces_next_retry_at(
         )
 
     # Make due and retry -> EXACT original payload & idempotency key MUST be transmitted
+    apply_db_tenant_context(db_session, org_id=org_id, bypass_rls=False)
     d.next_retry_at = datetime.now(UTC) - timedelta(seconds=1)
     db_session.commit()
 
@@ -359,6 +361,7 @@ def test_worker_processes_due_recovers_expired_lease_and_marks_terminal_ssrf(
         lease_owner="crashed-worker",
         lease_expires_at=now - timedelta(seconds=30),
     )
+    apply_db_tenant_context(db_session, org_id=org_id, bypass_rls=False)
     db_session.add_all([d_due, d_future, d_lease])
     db_session.commit()
 
@@ -380,6 +383,7 @@ def test_worker_processes_due_recovers_expired_lease_and_marks_terminal_ssrf(
     assert set(delivered_ids) == {"due-1", "lease-1"}
 
     db_session.expire_all()
+    apply_db_tenant_context(db_session, org_id=org_id, bypass_rls=False)
     assert db_session.get(WebhookDelivery, d_due.id).status == "delivered"
     assert db_session.get(WebhookDelivery, d_lease.id).status == "delivered"
     assert db_session.get(WebhookDelivery, d_future.id).status == "failed"
@@ -494,6 +498,7 @@ def test_transactional_ticket_outbox_and_internal_note_isolation(
         message_type=TicketMessageType.OPERATOR_REPLY,
     )
 
+    apply_db_tenant_context(db_session, org_id=org_id, bypass_rls=False)
     deliveries = (
         db_session.execute(
             select(WebhookDelivery).where(
