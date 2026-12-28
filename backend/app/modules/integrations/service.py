@@ -418,6 +418,8 @@ class IntegrationService:
         resolve_dns: bool = True,
     ) -> WebhookDelivery:
         """Execute delivery for an already-claimed record (shared by worker & manual retry)."""
+        # Re-bind transaction-local RLS context (previous commit clears SET LOCAL on PostgreSQL).
+        apply_db_tenant_context(session, org_id=organization_id, bypass_rls=False)
         now = _utc_now()
         try:
             if inst.provider_type == "reference_echo":
