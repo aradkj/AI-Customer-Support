@@ -1,35 +1,281 @@
-export interface HealthResponse {
-  status: string;
-  version: string;
-  environment: string;
-}
-
-export interface ReadinessResponse {
-  status: string;
-  version: string;
-  dependencies: Record<string, { status: string; detail: string }>;
-}
+import type {
+  AnalyticsOverview,
+  AuthTokenResponse,
+  Conversation,
+  ConversationMessage,
+  DocumentItem,
+  HealthResponse,
+  IntegrationInstance,
+  InvitationCreated,
+  KnowledgeCollection,
+  Membership,
+  OrgAIConfig,
+  Organization,
+  ReadinessResponse,
+  SendMessageResponse,
+  Ticket,
+  TicketHistory,
+  TicketListResponse,
+  TicketMessage,
+  UserProfile,
+  WebhookDelivery,
+} from "../types/api";
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL ?? "").replace(/\/$/, "");
 
+export class AppApiError extends Error {
+  status: number;
+  code: string;
+  requestId?: string;
+
+  constructor(message: string, status: number, code = "api_error", requestId?: string) {
+    super(message);
+    this.status = status;
+    this.code = code;
+    this.requestId = requestId;
+  }
+}
+
+// Access token kept strictly in memory (never stored in localStorage/sessionStorage).
+let memoryAccessToken: string | null = null;
+let onUnauthorized: (() => void) | null = null;
+
+export function setAccessToken(token: string | null): void {
+  memoryAccessToken = token;
+}
+
+export function setUnauthorizedHandler(handler: (() => void) | null): void {
+  onUnauthorized = handler;
+}
+
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
+  const headers = new Headers(init?.headers);
+  if (!(init?.body instanceof FormData) && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
+  if (memoryAccessToken) {
+    headers.set("Authorization", `Bearer ${memoryAccessToken}`);
+  }
   const response = await fetch(`${API_BASE}${path}`, {
     ...init,
-    headers: {
-      "Content-Type": "application/json",
-      ...init?.headers,
-    },
+    headers,
   });
+
   if (!response.ok) {
-    throw new Error(`API request failed: ${response.status} ${response.statusText}`);
+    let message = `${response.status} ${response.statusText}`;
+    let code = "api_error";
+    let requestId: string | undefined;
+    try {
+      const payload = (await response.json()) as {
+        error?: { message?: string; code?: string; request_id?: string };
+      };
+      if (payload?.error) {
+        message = payload.error.message ?? message;
+        code = payload.error.code ?? code;
+        requestId = payload.error.request_id;
+      }
+    } catch {
+      // keep HTTP status text
+    }
+    if (response.status === 401 && onUnauthorized) {
+      onUnauthorized();
+    }
+    throw new AppApiError(message, response.status, code, requestId);
+  }
+  if (response.status === 204) {
+    return undefined as T;
   }
   return (await response.json()) as T;
 }
 
-export function fetchHealth(): Promise<HealthResponse> {
-  return requestJson<HealthResponse>("/api/v1/health");
-}
+export const api = {
+  // Health
+  health: () => requestJson<HealthResponse>("/api/v1/health"),
+  readiness: () => requestJson<ReadinessResponse>("/api/v1/ready"),
 
-export function fetchReadiness(): Promise<ReadinessResponse> {
-  return requestJson<ReadinessResponse>("/api/v1/ready");
-}
+  // Auth & Profile
+  login: (email: string, password: string) =>
+    requestJson<AuthTokenResponse>("/api/v1/auth/login", {
+      method: "POST",
+      body: JSON.stringify({ email, password }),
+    }),
+  register: (email: string, password: string, fullName: string) =>
+    requestJson<AuthTokenResponse>("/api/v1/auth/register", {
+      method: "POST",
+      body: JSON.stringify({ email, password, full_name: fullName }),
+    }),
+  logout: () => requestJson<void>("/api/v1/auth/logout", { method: "POST" }),
+  me: () => requestJson<UserProfile>("/api/v1/users/me"),
+
+  // Organizations, Members & Invitations
+  listOrgs: () => requestJson<Organization[]>("/api/v1/organizations"),
+  createOrg: (name: string, slug: string) =>
+    requestJson<Organization>("/api/v1/organizations", {
+      method: "POST",
+      body: JSON.stringify({ name, slug }),
+    }),
+  listMembers: (orgId: string) =>
+    requestJson<{ items: Membership[] }>(`/api/v1/organizations/${orgId}/members`),
+  inviteMember: (orgId: string, email: string, role: string) =>
+    requestJson<InvitationCreated>(`/api/v1/organizations/${orgId}/invitations`, {
+      method: "POST",
+      body: JSON.stringify({ email, role }),
+    }),
+  acceptInvitation: (token: string) =>
+    requestJson<{ id: string }>("/api/v1/invitations/accept", {
+      method: "POST",
+      body: JSON.stringify({ token }),
+    }),
+
+  // Customer Support Chat (Phase 4)
+  listConversations: (orgId: string) =>
+    requestJson<Conversation[]>(`/api/v1/organizations/${orgId}/conversations`),
+  createConversation: (orgId: string, subject: string, language: string) =>
+    requestJson<Conversation>(`/api/v1/organizations/${orgId}/conversations`, {
+      method: "POST",
+      body: JSON.stringify({ subject, language }),
+    }),
+  listConversationMessages: (orgId: string, convId: string) =>
+    requestJson<ConversationMessage[]>(
+      `/api/v1/organizations/${orgId}/conversations/${convId}/messages`,
+    ),
+  sendChatMessage: (orgId: string, convId: string, message: string) =>
+    requestJson<SendMessageResponse>(
+      `/api/v1/organizations/${orgId}/conversations/${convId}/messages`,
+      { method: "POST", body: JSON.stringify({ message }) },
+    ),
+
+  // Customer & Operator Tickets (Phase 5 / 5.1)
+  listMyTickets: (orgId: string) =>
+    requestJson<TicketListResponse>(`/api/v1/organizations/${orgId}/tickets/my`),
+  listTickets: (orgId: string, params: URLSearchParams) =>
+    requestJson<TicketListResponse>(
+      `/api/v1/organizations/${orgId}/tickets?${params.toString()}`,
+    ),
+  getTicket: (orgId: string, ticketId: string) =>
+    requestJson<Ticket>(`/api/v1/organizations/${orgId}/tickets/${ticketId}`),
+  listTicketMessages: (orgId: string, ticketId: string) =>
+    requestJson<TicketMessage[]>(
+      `/api/v1/organizations/${orgId}/tickets/${ticketId}/messages`,
+    ),
+  getTicketHistory: (orgId: string, ticketId: string) =>
+    requestJson<TicketHistory>(`/api/v1/organizations/${orgId}/tickets/${ticketId}/history`),
+  createTicket: (orgId: string, payload: { subject: string; description: string }) =>
+    requestJson<Ticket>(`/api/v1/organizations/${orgId}/tickets`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  addCustomerReply: (orgId: string, ticketId: string, content: string) =>
+    requestJson<TicketMessage>(`/api/v1/organizations/${orgId}/tickets/${ticketId}/messages`, {
+      method: "POST",
+      body: JSON.stringify({ content }),
+    }),
+  addOperatorReply: (orgId: string, ticketId: string, content: string) =>
+    requestJson<TicketMessage>(`/api/v1/organizations/${orgId}/tickets/${ticketId}/reply`, {
+      method: "POST",
+      body: JSON.stringify({ content }),
+    }),
+  addInternalNote: (orgId: string, ticketId: string, content: string) =>
+    requestJson<TicketMessage>(
+      `/api/v1/organizations/${orgId}/tickets/${ticketId}/internal-notes`,
+      { method: "POST", body: JSON.stringify({ content }) },
+    ),
+  assignTicket: (orgId: string, ticketId: string, assigneeUserId: string, version: number) =>
+    requestJson<Ticket>(`/api/v1/organizations/${orgId}/tickets/${ticketId}/assign`, {
+      method: "POST",
+      body: JSON.stringify({ assignee_user_id: assigneeUserId, expected_version: version }),
+    }),
+  unassignTicket: (orgId: string, ticketId: string, version: number) =>
+    requestJson<Ticket>(`/api/v1/organizations/${orgId}/tickets/${ticketId}/unassign`, {
+      method: "POST",
+      body: JSON.stringify({ expected_version: version }),
+    }),
+  escalateTicket: (
+    orgId: string,
+    ticketId: string,
+    reason: string,
+    priority: string,
+    version: number,
+  ) =>
+    requestJson<Ticket>(`/api/v1/organizations/${orgId}/tickets/${ticketId}/escalate`, {
+      method: "POST",
+      body: JSON.stringify({ reason, new_priority: priority, expected_version: version }),
+    }),
+  resolveTicket: (orgId: string, ticketId: string, version: number) =>
+    requestJson<Ticket>(`/api/v1/organizations/${orgId}/tickets/${ticketId}/resolve`, {
+      method: "POST",
+      body: JSON.stringify({ expected_version: version }),
+    }),
+  closeTicket: (orgId: string, ticketId: string, version: number) =>
+    requestJson<Ticket>(`/api/v1/organizations/${orgId}/tickets/${ticketId}/close`, {
+      method: "POST",
+      body: JSON.stringify({ expected_version: version }),
+    }),
+  reopenTicket: (orgId: string, ticketId: string, reason: string) =>
+    requestJson<Ticket>(`/api/v1/organizations/${orgId}/tickets/${ticketId}/reopen`, {
+      method: "POST",
+      body: JSON.stringify({ reason }),
+    }),
+
+  // Analytics (Phase 6)
+  analyticsOverview: (orgId: string) =>
+    requestJson<AnalyticsOverview>(`/api/v1/organizations/${orgId}/analytics/overview`),
+
+  // Knowledge Base & Documents (Phase 2)
+  listCollections: (orgId: string) =>
+    requestJson<{ items: KnowledgeCollection[] }>(`/api/v1/organizations/${orgId}/collections`),
+  createCollection: (orgId: string, name: string, description: string) =>
+    requestJson<KnowledgeCollection>(`/api/v1/organizations/${orgId}/collections`, {
+      method: "POST",
+      body: JSON.stringify({ name, description }),
+    }),
+  listDocuments: (orgId: string) =>
+    requestJson<{ items: DocumentItem[] }>(`/api/v1/organizations/${orgId}/documents`),
+  uploadDocument: (orgId: string, file: File) => {
+    const form = new FormData();
+    form.append("file", file);
+    return requestJson<DocumentItem>(`/api/v1/organizations/${orgId}/documents`, {
+      method: "POST",
+      body: form,
+    });
+  },
+
+  // AI Configuration (Phase 3)
+  getAIConfig: (orgId: string) =>
+    requestJson<OrgAIConfig>(`/api/v1/organizations/${orgId}/ai/config`),
+  updateAIConfig: (orgId: string, payload: Partial<OrgAIConfig>) =>
+    requestJson<OrgAIConfig>(`/api/v1/organizations/${orgId}/ai/config`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+
+  // Integrations (Phase 6)
+  listIntegrations: (orgId: string) =>
+    requestJson<IntegrationInstance[]>(`/api/v1/organizations/${orgId}/integrations`),
+  createIntegration: (
+    orgId: string,
+    payload: {
+      provider_type: "webhook" | "reference_echo";
+      name: string;
+      endpoint_url?: string;
+      signing_secret?: string;
+    },
+  ) =>
+    requestJson<IntegrationInstance>(`/api/v1/organizations/${orgId}/integrations`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  deleteIntegration: (orgId: string, integrationId: string) =>
+    requestJson<void>(`/api/v1/organizations/${orgId}/integrations/${integrationId}`, {
+      method: "DELETE",
+    }),
+  checkIntegrationHealth: (orgId: string, integrationId: string) =>
+    requestJson<IntegrationInstance>(
+      `/api/v1/organizations/${orgId}/integrations/${integrationId}/health`,
+      { method: "POST" },
+    ),
+  listDeliveries: (orgId: string, integrationId: string) =>
+    requestJson<WebhookDelivery[]>(
+      `/api/v1/organizations/${orgId}/integrations/${integrationId}/deliveries`,
+    ),
+};

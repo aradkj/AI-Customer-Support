@@ -76,6 +76,12 @@ Single-agent **LangGraph** workflow with multilingual (EN/FA) intent/language/ri
 - **Customer**: `GET /api/v1/organizations/{org_id}/tickets/my`, `POST .../tickets`, `GET .../{id}`, `GET/POST .../{id}/messages`, `POST .../{id}/reopen`
 - **Operator**: `GET .../tickets` (filters/pagination/search), `GET .../{id}/history`, `POST .../{id}/assign`, `POST .../{id}/unassign`, `POST .../{id}/status`, `PATCH .../{id}/priority`, `PATCH .../{id}/category`, `POST .../{id}/escalate`, `POST .../{id}/internal-notes`, `POST .../{id}/reply`, `POST .../{id}/resolve`, `POST .../{id}/close`
 
+### Phase 6 Platform Overview (Frontend, Analytics, Integrations & SSE)
+- **Frontend**: Responsive React + strict TypeScript workspace with EN (LTR) / FA (RTL), in-memory access token, org-switch state isolation, Support Chat, Customer Ticket Portal, Operator Inbox, Supervisor/Admin Dashboard, Knowledge Base, AI Config, Integrations, and Organizations.
+- **Analytics**: `GET /api/v1/organizations/{org_id}/analytics/overview`
+- **Integrations & Webhooks**: `GET/POST /api/v1/organizations/{org_id}/integrations`, `GET/PATCH/DELETE .../{id}`, `POST .../health`, `GET .../deliveries`, `POST .../test-event`, `POST .../inbound` (HMAC-SHA256 + timestamp + replay nonce)
+- **Realtime SSE**: `GET /api/v1/organizations/{org_id}/events/stream`
+
 ### Frontend
 
 ```bash

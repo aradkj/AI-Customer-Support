@@ -17,6 +17,7 @@ from app.modules.agent import models as _agent_models  # noqa: F401
 from app.modules.audit import models as _audit_models  # noqa: F401
 from app.modules.auth import models as _auth_models  # noqa: F401
 from app.modules.documents import models as _doc_models  # noqa: F401
+from app.modules.integrations import models as _integration_models  # noqa: F401
 from app.modules.knowledge import models as _knowledge_models  # noqa: F401
 from app.modules.organizations import models as _org_models  # noqa: F401
 from app.modules.providers import models as _provider_models  # noqa: F401
@@ -58,6 +59,9 @@ def client(test_settings: Settings) -> Generator[TestClient, None, None]:
         with engine.begin() as conn:
             conn.execute(text("SELECT set_config('app.rls_bypass', 'true', true)"))
             for tbl in (
+                "webhook_replay_nonces",
+                "webhook_deliveries",
+                "integration_instances",
                 "ticket_escalations",
                 "ticket_assignment_history",
                 "ticket_messages",

@@ -1,1 +1,1 @@
-"""Configurable business integration adapters module (Phase 6)."""
+"""Business integration framework & secure webhook delivery."""

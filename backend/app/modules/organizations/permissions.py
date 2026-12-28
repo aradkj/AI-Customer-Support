@@ -40,6 +40,9 @@ class Permission(StrEnum):
     TICKET_MANAGE = "ticket:manage"
     TICKET_ASSIGN = "ticket:assign"
     TICKET_ESCALATE = "ticket:escalate"
+    ANALYTICS_READ = "analytics:read"
+    INTEGRATION_READ = "integration:read"
+    INTEGRATION_MANAGE = "integration:manage"
 
 
 ROLE_RANK: dict[OrgRole, int] = {
@@ -97,6 +100,8 @@ ROLE_PERMISSIONS: dict[OrgRole, frozenset[Permission]] = {
             Permission.TICKET_MANAGE,
             Permission.TICKET_ASSIGN,
             Permission.TICKET_ESCALATE,
+            Permission.ANALYTICS_READ,
+            Permission.INTEGRATION_READ,
         }
     ),
     OrgRole.ORG_ADMIN: frozenset(
@@ -130,6 +135,9 @@ ROLE_PERMISSIONS: dict[OrgRole, frozenset[Permission]] = {
             Permission.TICKET_MANAGE,
             Permission.TICKET_ASSIGN,
             Permission.TICKET_ESCALATE,
+            Permission.ANALYTICS_READ,
+            Permission.INTEGRATION_READ,
+            Permission.INTEGRATION_MANAGE,
         }
     ),
     OrgRole.OWNER: frozenset(
@@ -166,6 +174,9 @@ ROLE_PERMISSIONS: dict[OrgRole, frozenset[Permission]] = {
             Permission.TICKET_MANAGE,
             Permission.TICKET_ASSIGN,
             Permission.TICKET_ESCALATE,
+            Permission.ANALYTICS_READ,
+            Permission.INTEGRATION_READ,
+            Permission.INTEGRATION_MANAGE,
         }
     ),
 }

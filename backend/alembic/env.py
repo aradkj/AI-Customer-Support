@@ -12,6 +12,7 @@ from app.modules.agent import models as _agent_models  # noqa: F401
 from app.modules.audit import models as _audit_models  # noqa: F401
 from app.modules.auth import models as _auth_models  # noqa: F401
 from app.modules.documents import models as _doc_models  # noqa: F401
+from app.modules.integrations import models as _integration_models  # noqa: F401
 from app.modules.knowledge import models as _knowledge_models  # noqa: F401
 from app.modules.organizations import models as _org_models  # noqa: F401
 from app.modules.providers import models as _provider_models  # noqa: F401
