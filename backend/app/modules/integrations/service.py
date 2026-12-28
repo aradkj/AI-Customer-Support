@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import httpx
-from sqlalchemy import delete, select, update
+from sqlalchemy import and_, delete, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -23,6 +23,7 @@ from app.modules.integrations.models import (
     WebhookDelivery,
     WebhookReplayNonce,
 )
+from app.modules.integrations.outbox import sanitize_and_validate_payload
 from app.modules.integrations.security import (
     MAX_WEBHOOK_HEADER_LENGTH,
     MIN_WEBHOOK_SECRET_LENGTH,
@@ -33,9 +34,22 @@ from app.modules.integrations.security import (
     encrypt_secret,
     generate_webhook_secret,
     mask_secret_hint,
+    parse_previous_keys,
     resolve_and_validate_outbound_webhook_url,
     validate_event_type,
     verify_webhook_signature,
+)
+
+_PERMANENT_ERROR_CODES: frozenset[str] = frozenset(
+    {
+        "ssrf_blocked_webhook_url",
+        "ssrf_target_mismatch",
+        "invalid_webhook_url",
+        "missing_webhook_url",
+        "unknown_secret_key_id",
+        "invalid_secret_state",
+        "secret_tampered",
+    }
 )
 
 
@@ -43,9 +57,18 @@ def _utc_now() -> datetime:
     return datetime.now(UTC)
 
 
-def _encryption_master_key() -> str:
+def _encryption_params() -> tuple[str, str, dict[str, str]]:
     settings = get_settings()
-    return settings.webhook_encryption_key or settings.secret_key
+    if settings.is_production and (
+        not settings.webhook_encryption_key or len(settings.webhook_encryption_key.strip()) < 32
+    ):
+        raise ValidationAppError(
+            "Dedicated WEBHOOK_ENCRYPTION_KEY is required in production.",
+            code="missing_webhook_encryption_key",
+        )
+    master = settings.webhook_encryption_key or settings.secret_key
+    prev = parse_previous_keys(settings.webhook_encryption_previous_keys)
+    return master, settings.webhook_encryption_key_id, prev
 
 
 class IntegrationService:
@@ -73,6 +96,25 @@ class IntegrationService:
                 f"Webhook signing secret must be at least {MIN_WEBHOOK_SECRET_LENGTH} characters.",
                 code="weak_webhook_secret",
             )
+
+    def _encrypt_for_org(self, secret: str, *, organization_id: str) -> str:
+        master, key_id, _prev = _encryption_params()
+        return encrypt_secret(
+            secret,
+            master_key=master,
+            key_id=key_id,
+            organization_id=organization_id,
+        )
+
+    def _decrypt_for_org(self, envelope: str, *, organization_id: str) -> str:
+        master, key_id, prev = _encryption_params()
+        return decrypt_secret(
+            envelope,
+            master_key=master,
+            key_id=key_id,
+            previous_keys=prev,
+            organization_id=organization_id,
+        )
 
     def create_instance(
         self,
@@ -108,7 +150,7 @@ class IntegrationService:
             self._validate_secret_policy(signing_secret)
             secret_hint = mask_secret_hint(signing_secret)
             secret_digest = digest_secret(signing_secret)
-            secret_enc = encrypt_secret(signing_secret, master_key=_encryption_master_key())
+            secret_enc = self._encrypt_for_org(signing_secret, organization_id=organization_id)
 
         inst = IntegrationInstance(
             organization_id=organization_id,
@@ -174,8 +216,8 @@ class IntegrationService:
             self._validate_secret_policy(signing_secret)
             inst.secret_hint = mask_secret_hint(signing_secret)
             inst.signing_secret_digest = digest_secret(signing_secret)
-            inst.signing_secret_encrypted = encrypt_secret(
-                signing_secret, master_key=_encryption_master_key()
+            inst.signing_secret_encrypted = self._encrypt_for_org(
+                signing_secret, organization_id=organization_id
             )
         if subscribed_events is not None:
             inst.subscribed_events_json = [validate_event_type(e) for e in subscribed_events]
@@ -214,8 +256,8 @@ class IntegrationService:
         self._validate_secret_policy(secret_value)
         inst.secret_hint = mask_secret_hint(secret_value)
         inst.signing_secret_digest = digest_secret(secret_value)
-        inst.signing_secret_encrypted = encrypt_secret(
-            secret_value, master_key=_encryption_master_key()
+        inst.signing_secret_encrypted = self._encrypt_for_org(
+            secret_value, organization_id=organization_id
         )
         self._audit.record(
             session,
@@ -303,7 +345,6 @@ class IntegrationService:
         inst: IntegrationInstance,
         delivery: WebhookDelivery,
         organization_id: str,
-        payload: dict[str, Any],
         http_client: httpx.Client | None,
         resolve_dns: bool,
     ) -> None:
@@ -313,9 +354,13 @@ class IntegrationService:
         body = json.dumps(
             {
                 "event_type": delivery.event_type,
+                "payload_version": delivery.payload_version,
+                "idempotency_key": delivery.idempotency_key,
                 "organization_id": organization_id,
-                "data": payload,
-            }
+                "data": delivery.payload_json or {},
+            },
+            sort_keys=True,
+            separators=(",", ":"),
         ).encode("utf-8")
         ts = str(int(time.time()))
         headers = {
@@ -324,8 +369,8 @@ class IntegrationService:
             "X-Idempotency-Key": delivery.idempotency_key,
         }
         if inst.signing_secret_encrypted:
-            raw_secret = decrypt_secret(
-                inst.signing_secret_encrypted, master_key=_encryption_master_key()
+            raw_secret = self._decrypt_for_org(
+                inst.signing_secret_encrypted, organization_id=organization_id
             )
             headers["X-Signature-256"] = compute_webhook_signature(
                 secret=raw_secret, timestamp=ts, body=body
@@ -346,18 +391,78 @@ class IntegrationService:
             delivery.delivered_at = _utc_now()
             delivery.next_retry_at = None
             delivery.last_error = None
+            delivery.terminal_failure = False
             inst.last_health_state = "healthy"
             inst.last_error = None
         else:
+            # 4xx (except 408/429) are typically non-retryable client config errors.
+            permanent_http = 400 <= resp.status_code < 500 and resp.status_code not in {408, 429}
+            exhausted = delivery.attempts >= delivery.max_attempts
             delivery.status = "failed"
             delivery.last_error = f"HTTP {resp.status_code}"
+            delivery.terminal_failure = permanent_http or exhausted
             delivery.next_retry_at = (
-                self._compute_backoff_at(delivery.attempts)
-                if delivery.attempts < delivery.max_attempts
-                else None
+                None if delivery.terminal_failure else self._compute_backoff_at(delivery.attempts)
             )
             inst.last_health_state = "degraded"
             inst.last_error = delivery.last_error
+
+    def execute_claimed_delivery(
+        self,
+        session: Session,
+        *,
+        inst: IntegrationInstance,
+        delivery: WebhookDelivery,
+        organization_id: str,
+        http_client: httpx.Client | None = None,
+        resolve_dns: bool = True,
+    ) -> WebhookDelivery:
+        """Execute delivery for an already-claimed record (shared by worker & manual retry)."""
+        now = _utc_now()
+        try:
+            if inst.provider_type == "reference_echo":
+                delivery.status = "delivered"
+                delivery.http_status = 200
+                delivery.delivered_at = now
+                delivery.next_retry_at = None
+                delivery.last_error = None
+                delivery.terminal_failure = False
+            else:
+                self._attempt_outbound(
+                    inst=inst,
+                    delivery=delivery,
+                    organization_id=organization_id,
+                    http_client=http_client,
+                    resolve_dns=resolve_dns,
+                )
+        except ValidationAppError as exc:
+            is_permanent = exc.code in _PERMANENT_ERROR_CODES
+            exhausted = delivery.attempts >= delivery.max_attempts
+            delivery.status = "failed"
+            delivery.last_error = f"{exc.code}: {exc.message}"[:300]
+            delivery.terminal_failure = is_permanent or exhausted
+            delivery.next_retry_at = (
+                None if delivery.terminal_failure else self._compute_backoff_at(delivery.attempts)
+            )
+            inst.last_health_state = "unhealthy"
+            inst.last_error = delivery.last_error[:300]
+        except Exception as exc:
+            exhausted = delivery.attempts >= delivery.max_attempts
+            delivery.status = "failed"
+            delivery.last_error = type(exc).__name__
+            delivery.terminal_failure = exhausted
+            delivery.next_retry_at = (
+                None if exhausted else self._compute_backoff_at(delivery.attempts)
+            )
+            inst.last_health_state = "unhealthy"
+            inst.last_error = delivery.last_error
+        finally:
+            delivery.lease_owner = None
+            delivery.lease_expires_at = None
+            delivery.updated_at = _utc_now()
+            inst.last_checked_at = _utc_now()
+        session.flush()
+        return delivery
 
     def dispatch_event(
         self,
@@ -368,11 +473,13 @@ class IntegrationService:
         event_type: str,
         payload: dict[str, Any],
         idempotency_key: str | None = None,
+        payload_version: str = "v1",
         http_client: httpx.Client | None = None,
         resolve_dns: bool = True,
     ) -> WebhookDelivery:
         apply_db_tenant_context(session, org_id=organization_id, bypass_rls=False)
         clean_event = validate_event_type(event_type)
+        clean_payload = sanitize_and_validate_payload(payload)
         inst = self.get_instance(
             session, organization_id=organization_id, integration_id=integration_id
         )
@@ -387,14 +494,19 @@ class IntegrationService:
         if existing is not None:
             return existing
 
+        now = _utc_now()
         delivery = WebhookDelivery(
             organization_id=organization_id,
             integration_id=inst.id,
             event_type=clean_event,
             idempotency_key=idem_key,
+            payload_json=clean_payload,
+            payload_version=payload_version,
             status="pending",
             attempts=0,
             max_attempts=get_settings().webhook_max_attempts,
+            terminal_failure=False,
+            next_retry_at=now,
         )
         session.add(delivery)
         try:
@@ -415,42 +527,30 @@ class IntegrationService:
 
         if inst.status != "active":
             delivery.status = "skipped"
+            delivery.terminal_failure = True
+            delivery.next_retry_at = None
             delivery.last_error = "Integration is disabled."
             session.flush()
             session.commit()
             return delivery
 
+        # Persist original payload before external dispatch.
+        delivery.status = "processing"
         delivery.attempts = 1
-        if inst.provider_type == "reference_echo":
-            delivery.status = "delivered"
-            delivery.http_status = 200
-            delivery.delivered_at = _utc_now()
-            session.flush()
-            session.commit()
-            return delivery
-
-        try:
-            self._attempt_outbound(
-                inst=inst,
-                delivery=delivery,
-                organization_id=organization_id,
-                payload=payload,
-                http_client=http_client,
-                resolve_dns=resolve_dns,
-            )
-        except Exception as exc:
-            delivery.status = "failed"
-            delivery.last_error = type(exc).__name__
-            delivery.next_retry_at = (
-                self._compute_backoff_at(delivery.attempts)
-                if delivery.attempts < delivery.max_attempts
-                else None
-            )
-            inst.last_health_state = "unhealthy"
-            inst.last_error = delivery.last_error
-
-        inst.last_checked_at = _utc_now()
+        delivery.last_attempt_at = now
+        delivery.lease_owner = "api-inline"
+        delivery.lease_expires_at = now + timedelta(seconds=get_settings().webhook_lease_seconds)
         session.flush()
+        session.commit()
+
+        self.execute_claimed_delivery(
+            session,
+            inst=inst,
+            delivery=delivery,
+            organization_id=organization_id,
+            http_client=http_client,
+            resolve_dns=resolve_dns,
+        )
         session.commit()
         return delivery
 
@@ -461,34 +561,61 @@ class IntegrationService:
         organization_id: str,
         integration_id: str,
         delivery_id: str,
+        actor: User | None = None,
+        force: bool = False,
         http_client: httpx.Client | None = None,
         resolve_dns: bool = True,
     ) -> WebhookDelivery:
-        """Atomically claim and retry a failed delivery (respects max_attempts)."""
+        """Atomically claim and retry a failed delivery using the EXACT original payload.
+
+        Respects ``next_retry_at``, ``max_attempts``, ``terminal_failure``, and enabled status.
+        Set ``force=True`` only via the dedicated permission-controlled force-retry endpoint.
+        """
         apply_db_tenant_context(session, org_id=organization_id, bypass_rls=False)
         inst = self.get_instance(
             session, organization_id=organization_id, integration_id=integration_id
         )
-        # Atomic conditional claim prevents two workers double-delivering simultaneously.
+        if inst.status != "active":
+            raise ConflictError(
+                "Integration is disabled and cannot retry deliveries.",
+                code="integration_disabled",
+            )
+
+        now = _utc_now()
+        conditions = [
+            WebhookDelivery.id == delivery_id,
+            WebhookDelivery.organization_id == organization_id,
+            WebhookDelivery.integration_id == integration_id,
+            WebhookDelivery.status == "failed",
+            WebhookDelivery.attempts < WebhookDelivery.max_attempts,
+            WebhookDelivery.terminal_failure.is_(False),
+        ]
+        if not force:
+            conditions.append(
+                or_(
+                    WebhookDelivery.next_retry_at.is_(None),
+                    WebhookDelivery.next_retry_at <= now,
+                )
+            )
+
+        # Atomic conditional claim prevents two workers/operators double-delivering.
         claim = session.execute(
             update(WebhookDelivery)
-            .where(
-                WebhookDelivery.id == delivery_id,
-                WebhookDelivery.organization_id == organization_id,
-                WebhookDelivery.integration_id == integration_id,
-                WebhookDelivery.status == "failed",
-                WebhookDelivery.attempts < WebhookDelivery.max_attempts,
-            )
+            .where(and_(*conditions))
             .values(
-                status="pending",
+                status="processing",
                 attempts=WebhookDelivery.attempts + 1,
-                updated_at=_utc_now(),
+                lease_owner=f"manual:{actor.id}" if actor else "manual",
+                lease_expires_at=now + timedelta(seconds=get_settings().webhook_lease_seconds),
+                last_attempt_at=now,
+                updated_at=now,
             )
             .execution_options(synchronize_session=False)
         )
         if claim.rowcount != 1:  # type: ignore[attr-defined]
             raise ConflictError(
-                "Delivery is not eligible for retry (already delivered, pending, or max attempts).",
+                "Delivery is not eligible for retry (delivered, processing, terminal, "
+                "max attempts reached, or next_retry_at is in the future).",
                 code="delivery_not_retryable",
             )
         delivery = session.get(WebhookDelivery, delivery_id)
@@ -496,33 +623,88 @@ class IntegrationService:
             raise NotFoundError("Delivery not found.", code="delivery_not_found")
         session.refresh(delivery)
 
-        if inst.provider_type == "reference_echo":
-            delivery.status = "delivered"
-            delivery.http_status = 200
-            delivery.delivered_at = _utc_now()
-            delivery.next_retry_at = None
-            delivery.last_error = None
-        else:
-            try:
-                self._attempt_outbound(
-                    inst=inst,
-                    delivery=delivery,
-                    organization_id=organization_id,
-                    payload={"retry": True},
-                    http_client=http_client,
-                    resolve_dns=resolve_dns,
-                )
-            except Exception as exc:
-                delivery.status = "failed"
-                delivery.last_error = type(exc).__name__
-                delivery.next_retry_at = (
-                    self._compute_backoff_at(delivery.attempts)
-                    if delivery.attempts < delivery.max_attempts
-                    else None
-                )
-        session.flush()
+        if force:
+            self._audit.record(
+                session,
+                action="integration.delivery_force_retried",
+                target_type="webhook_delivery",
+                target_id=delivery.id,
+                organization_id=organization_id,
+                actor_user_id=actor.id if actor else None,
+                actor_email=actor.email if actor else None,
+                outcome=AuditOutcome.SUCCESS,
+                metadata={
+                    "integration_id": integration_id,
+                    "event_type": delivery.event_type,
+                    "attempt": delivery.attempts,
+                },
+            )
+        session.commit()
+
+        self.execute_claimed_delivery(
+            session,
+            inst=inst,
+            delivery=delivery,
+            organization_id=organization_id,
+            http_client=http_client,
+            resolve_dns=resolve_dns,
+        )
         session.commit()
         return delivery
+
+    def get_delivery_metrics(self, session: Session, *, organization_id: str) -> dict[str, int]:
+        """Return bounded, tenant-safe webhook delivery operational counts."""
+        apply_db_tenant_context(session, org_id=organization_id, bypass_rls=False)
+        now = _utc_now()
+        rows = session.execute(
+            select(WebhookDelivery.status, func.count(WebhookDelivery.id))
+            .where(WebhookDelivery.organization_id == organization_id)
+            .group_by(WebhookDelivery.status)
+        ).all()
+        by_status = {str(s): int(c) for s, c in rows}
+
+        due_retries = int(
+            session.execute(
+                select(func.count(WebhookDelivery.id)).where(
+                    WebhookDelivery.organization_id == organization_id,
+                    WebhookDelivery.status.in_(("pending", "failed")),
+                    WebhookDelivery.terminal_failure.is_(False),
+                    WebhookDelivery.attempts < WebhookDelivery.max_attempts,
+                    or_(
+                        WebhookDelivery.next_retry_at.is_(None),
+                        WebhookDelivery.next_retry_at <= now,
+                    ),
+                )
+            ).scalar_one()
+        )
+        terminal_failures = int(
+            session.execute(
+                select(func.count(WebhookDelivery.id)).where(
+                    WebhookDelivery.organization_id == organization_id,
+                    WebhookDelivery.terminal_failure.is_(True),
+                )
+            ).scalar_one()
+        )
+        expired_leases = int(
+            session.execute(
+                select(func.count(WebhookDelivery.id)).where(
+                    WebhookDelivery.organization_id == organization_id,
+                    WebhookDelivery.status == "processing",
+                    WebhookDelivery.lease_expires_at.is_not(None),
+                    WebhookDelivery.lease_expires_at < now,
+                )
+            ).scalar_one()
+        )
+        return {
+            "pending": by_status.get("pending", 0),
+            "processing": by_status.get("processing", 0),
+            "delivered": by_status.get("delivered", 0),
+            "failed": by_status.get("failed", 0),
+            "skipped": by_status.get("skipped", 0),
+            "due_retries": due_retries,
+            "terminal_failures": terminal_failures,
+            "expired_leases": expired_leases,
+        }
 
     def verify_and_record_inbound(
         self,

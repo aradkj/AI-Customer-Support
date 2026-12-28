@@ -1,10 +1,17 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { api } from "../api/client";
 import { EmptyState, ErrorBanner, StatusBadge } from "../components/States";
-import type { IntegrationInstance, WebhookDelivery } from "../types/api";
+import type { DeliveryMetrics, IntegrationInstance, WebhookDelivery } from "../types/api";
+
+function isRetryDue(d: WebhookDelivery): boolean {
+  if (d.status !== "failed" || d.terminal_failure || d.attempts >= d.max_attempts) return false;
+  if (!d.next_retry_at) return true;
+  return new Date(d.next_retry_at).getTime() <= Date.now();
+}
 
 export function IntegrationsPage({ orgId }: { orgId: string }) {
   const [items, setItems] = useState<IntegrationInstance[]>([]);
+  const [metrics, setMetrics] = useState<DeliveryMetrics | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [deliveries, setDeliveries] = useState<WebhookDelivery[]>([]);
   const [name, setName] = useState("");
@@ -17,7 +24,12 @@ export function IntegrationsPage({ orgId }: { orgId: string }) {
 
   const load = useCallback(async () => {
     try {
-      setItems(await api.listIntegrations(orgId));
+      const [list, m] = await Promise.all([
+        api.listIntegrations(orgId),
+        api.getDeliveryMetrics(orgId),
+      ]);
+      setItems(list);
+      setMetrics(m);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load integrations.");
     }
@@ -121,6 +133,25 @@ export function IntegrationsPage({ orgId }: { orgId: string }) {
       {rotatedSecret && (
         <div className="alert alert-warning">
           <strong>One-time signing secret:</strong> <code>{rotatedSecret}</code>
+        </div>
+      )}
+
+      {metrics && (
+        <div className="card" style={{ marginBottom: "1rem" }}>
+          <h3 style={{ marginTop: 0 }}>Durable Outbox Summary</h3>
+          <div className="row" style={{ gap: "1rem", flexWrap: "wrap" }}>
+            <span>Pending: <strong>{metrics.pending}</strong></span>
+            <span>Processing: <strong>{metrics.processing}</strong></span>
+            <span>Due Retries: <strong>{metrics.due_retries}</strong></span>
+            <span>Delivered: <strong>{metrics.delivered}</strong></span>
+            <span>Failed: <strong>{metrics.failed}</strong></span>
+            <span>Terminal: <strong>{metrics.terminal_failures}</strong></span>
+            <span>Expired Leases: <strong>{metrics.expired_leases}</strong></span>
+          </div>
+          <p className="muted" style={{ fontSize: "0.8rem", marginBottom: 0 }}>
+            At-least-once delivery semantics using stable <code>X-Idempotency-Key</code>.
+            Automatic retries require the standalone webhook worker process to be running.
+          </p>
         </div>
       )}
 
@@ -278,39 +309,97 @@ export function IntegrationsPage({ orgId }: { orgId: string }) {
                   <th>Status</th>
                   <th>Attempts</th>
                   <th>HTTP</th>
+                  <th>Next Retry / Delivered</th>
                   <th>Error</th>
                   <th>Actions</th>
                 </tr>
               </thead>
               <tbody>
-                {deliveries.map((d) => (
-                  <tr key={d.id}>
-                    <td>{d.event_type}</td>
-                    <td>
-                      <StatusBadge value={d.status} />
-                    </td>
-                    <td>
-                      {d.attempts} / {d.max_attempts}
-                    </td>
-                    <td>{d.http_status ?? "—"}</td>
-                    <td>{d.last_error ?? "—"}</td>
-                    <td>
-                      {d.status === "failed" && d.attempts < d.max_attempts && (
-                        <button
-                          type="button"
-                          className="btn btn-sm"
-                          onClick={() =>
-                            void api
-                              .retryDelivery(orgId, selectedId, d.id)
-                              .then(() => loadDeliveries(selectedId))
-                          }
-                        >
-                          Retry
-                        </button>
-                      )}
-                    </td>
-                  </tr>
-                ))}
+                {deliveries.map((d) => {
+                  const due = isRetryDue(d);
+                  const canForce =
+                    d.status === "failed" &&
+                    !d.terminal_failure &&
+                    d.attempts < d.max_attempts &&
+                    !due;
+                  return (
+                    <tr key={d.id}>
+                      <td>
+                        {d.event_type}{" "}
+                        <span className="muted" style={{ fontSize: "0.75rem" }}>
+                          ({d.payload_version})
+                        </span>
+                      </td>
+                      <td>
+                        <StatusBadge value={d.status} />
+                        {d.terminal_failure && (
+                          <div className="badge badge-danger" style={{ marginTop: "0.25rem" }}>
+                            terminal
+                          </div>
+                        )}
+                      </td>
+                      <td>
+                        {d.attempts} / {d.max_attempts}
+                      </td>
+                      <td>{d.http_status ?? "—"}</td>
+                      <td style={{ fontSize: "0.8rem" }}>
+                        {d.delivered_at
+                          ? `Delivered ${new Date(d.delivered_at).toLocaleString()}`
+                          : d.next_retry_at
+                            ? `Retry at ${new Date(d.next_retry_at).toLocaleString()}`
+                            : d.lease_expires_at
+                              ? `Leased until ${new Date(d.lease_expires_at).toLocaleString()}`
+                              : "—"}
+                      </td>
+                      <td>{d.last_error ?? "—"}</td>
+                      <td>
+                        {due && (
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            onClick={() =>
+                              void api
+                                .retryDelivery(orgId, selectedId, d.id)
+                                .then(() => Promise.all([loadDeliveries(selectedId), load()]))
+                                .catch((err) =>
+                                  setError(
+                                    err instanceof Error ? err.message : "Retry failed.",
+                                  ),
+                                )
+                            }
+                          >
+                            Retry
+                          </button>
+                        )}
+                        {canForce && (
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            onClick={() => {
+                              if (
+                                !window.confirm(
+                                  "Force retry before next_retry_at? This action is audited.",
+                                )
+                              ) {
+                                return;
+                              }
+                              void api
+                                .forceRetryDelivery(orgId, selectedId, d.id)
+                                .then(() => Promise.all([loadDeliveries(selectedId), load()]))
+                                .catch((err) =>
+                                  setError(
+                                    err instanceof Error ? err.message : "Force retry failed.",
+                                  ),
+                                );
+                            }}
+                          >
+                            Force Retry
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           )}

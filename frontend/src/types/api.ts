@@ -240,12 +240,30 @@ export interface WebhookDelivery {
   id: string;
   integration_id: string;
   event_type: string;
+  idempotency_key: string;
+  payload_version: string;
   status: string;
   attempts: number;
   max_attempts: number;
+  terminal_failure: boolean;
   http_status: number | null;
   last_error: string | null;
+  lease_owner: string | null;
+  lease_expires_at: string | null;
+  last_attempt_at: string | null;
   next_retry_at: string | null;
   delivered_at: string | null;
   created_at: string;
+  updated_at: string;
+}
+
+export interface DeliveryMetrics {
+  pending: number;
+  processing: number;
+  delivered: number;
+  failed: number;
+  skipped: number;
+  due_retries: number;
+  terminal_failures: number;
+  expired_leases: number;
 }

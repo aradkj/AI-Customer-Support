@@ -290,6 +290,15 @@ export const api = {
       `/api/v1/organizations/${orgId}/integrations/${integrationId}/deliveries/${deliveryId}/retry`,
       { method: "POST" },
     ),
+  forceRetryDelivery: (orgId: string, integrationId: string, deliveryId: string) =>
+    requestJson<WebhookDelivery>(
+      `/api/v1/organizations/${orgId}/integrations/${integrationId}/deliveries/${deliveryId}/force-retry`,
+      { method: "POST" },
+    ),
+  getDeliveryMetrics: (orgId: string) =>
+    requestJson<import("../types/api").DeliveryMetrics>(
+      `/api/v1/organizations/${orgId}/integrations/deliveries/metrics`,
+    ),
   deleteIntegration: (orgId: string, integrationId: string) =>
     requestJson<void>(`/api/v1/organizations/${orgId}/integrations/${integrationId}`, {
       method: "DELETE",

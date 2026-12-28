@@ -29,10 +29,10 @@ jobs:
           pip install ".[dev]"
 
       - name: Run Ruff lint
-        run: ruff check app tests alembic/env.py alembic/versions/0002_phase1_core_tenant_auth.py alembic/versions/0003_phase2_documents_knowledge_rag.py alembic/versions/0004_phase3_providers_routing_usage.py alembic/versions/0005_phase4_conversations_agent.py alembic/versions/0006_phase5_ticketing_handoff.py alembic/versions/0007_phase5_1_ticket_counters.py alembic/versions/0008_phase6_integrations_events.py alembic/versions/0009_phase6_1_webhook_retries.py
+        run: ruff check app tests alembic/env.py alembic/versions/0002_phase1_core_tenant_auth.py alembic/versions/0003_phase2_documents_knowledge_rag.py alembic/versions/0004_phase3_providers_routing_usage.py alembic/versions/0005_phase4_conversations_agent.py alembic/versions/0006_phase5_ticketing_handoff.py alembic/versions/0007_phase5_1_ticket_counters.py alembic/versions/0008_phase6_integrations_events.py alembic/versions/0009_phase6_1_webhook_retries.py alembic/versions/0010_phase6_2_durable_outbox.py
 
       - name: Check formatting
-        run: ruff format --check app tests alembic/env.py alembic/versions/0002_phase1_core_tenant_auth.py alembic/versions/0003_phase2_documents_knowledge_rag.py alembic/versions/0004_phase3_providers_routing_usage.py alembic/versions/0005_phase4_conversations_agent.py alembic/versions/0006_phase5_ticketing_handoff.py alembic/versions/0007_phase5_1_ticket_counters.py alembic/versions/0008_phase6_integrations_events.py alembic/versions/0009_phase6_1_webhook_retries.py
+        run: ruff format --check app tests alembic/env.py alembic/versions/0002_phase1_core_tenant_auth.py alembic/versions/0003_phase2_documents_knowledge_rag.py alembic/versions/0004_phase3_providers_routing_usage.py alembic/versions/0005_phase4_conversations_agent.py alembic/versions/0006_phase5_ticketing_handoff.py alembic/versions/0007_phase5_1_ticket_counters.py alembic/versions/0008_phase6_integrations_events.py alembic/versions/0009_phase6_1_webhook_retries.py alembic/versions/0010_phase6_2_durable_outbox.py
 
       - name: Verify Alembic migrations (SQLite)
         env:

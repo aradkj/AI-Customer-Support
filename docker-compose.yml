@@ -80,6 +80,28 @@ services:
       - support_net
     restart: unless-stopped
 
+  worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: ai-support-webhook-worker
+    command: ["python", "-m", "app.modules.integrations.worker"]
+    env_file:
+      - .env.example
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-support}:${POSTGRES_PASSWORD:-support}@postgres:5432/${POSTGRES_DB:-support_platform}
+      REDIS_URL: redis://redis:6379/0
+      WEBHOOK_ENCRYPTION_KEY: ${WEBHOOK_ENCRYPTION_KEY:-dev-only-webhook-encryption-key-change-me}
+      WEBHOOK_ENCRYPTION_KEY_ID: ${WEBHOOK_ENCRYPTION_KEY_ID:-k1}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      backend:
+        condition: service_healthy
+    networks:
+      - support_net
+    restart: unless-stopped
+
   ollama:
     image: ollama/ollama:latest
     container_name: ai-support-ollama

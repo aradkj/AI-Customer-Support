@@ -54,14 +54,31 @@ class WebhookDeliveryResponse(BaseModel):
     integration_id: str
     event_type: str
     idempotency_key: str
+    payload_version: str
     status: str
     attempts: int
     max_attempts: int
+    terminal_failure: bool
     http_status: int | None
     last_error: str | None
+    lease_owner: str | None
+    lease_expires_at: datetime | None
+    last_attempt_at: datetime | None
     next_retry_at: datetime | None
     delivered_at: datetime | None
     created_at: datetime
+    updated_at: datetime
+
+
+class DeliveryMetricsResponse(BaseModel):
+    pending: int
+    processing: int
+    delivered: int
+    failed: int
+    skipped: int
+    due_retries: int
+    terminal_failures: int
+    expired_leases: int
 
 
 class TriggerTestEventRequest(BaseModel):

@@ -88,11 +88,17 @@ class Settings(BaseSettings):
     agent_max_excerpt_chars: int = Field(default=1200, ge=200, le=4000)
     agent_max_graph_steps: int = Field(default=20, ge=5, le=50)
 
-    # Integrations & Webhooks (Phase 6.1)
+    # Integrations & Webhooks (Phase 6.1 / 6.2)
     webhook_max_body_bytes: int = Field(default=262144, ge=1024, le=10485760)
+    webhook_max_payload_bytes: int = Field(default=131072, ge=1024, le=1048576)
     webhook_max_attempts: int = Field(default=3, ge=1, le=10)
     webhook_nonce_ttl_seconds: int = Field(default=86400, ge=300, le=604800)
     webhook_encryption_key: str = ""
+    webhook_encryption_key_id: str = "k1"
+    webhook_encryption_previous_keys: str = ""
+    webhook_lease_seconds: int = Field(default=60, ge=5, le=600)
+    webhook_worker_poll_seconds: float = Field(default=2.0, ge=0.2, le=60.0)
+    webhook_worker_batch_size: int = Field(default=20, ge=1, le=200)
 
     @field_validator("log_level")
     @classmethod
@@ -125,6 +131,13 @@ class Settings(BaseSettings):
             raise ValueError("SECRET_KEY must be set to a strong secret in production.")
         if self.is_production and self.debug:
             raise ValueError("DEBUG must be false in production.")
+        if self.is_production and (
+            not self.webhook_encryption_key or len(self.webhook_encryption_key.strip()) < 32
+        ):
+            raise ValueError(
+                "WEBHOOK_ENCRYPTION_KEY must be set to a dedicated secret "
+                "(>= 32 characters) in production."
+            )
 
 
 @lru_cache

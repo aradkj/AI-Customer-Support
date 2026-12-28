@@ -7,11 +7,16 @@ from collections.abc import Iterator
 from fastapi import APIRouter, Depends, Header, Query
 from fastapi.responses import StreamingResponse
 
-from app.modules.events.bus import OrgEvent, org_event_bus
+from app.modules.events.bus import EventBus, OrgEvent, org_event_bus
 from app.modules.organizations.dependencies import OrgAccessContext, require_org_permission
 from app.modules.organizations.permissions import Permission, has_permission
 
 router = APIRouter(prefix="/organizations/{org_id}/events", tags=["events"])
+
+
+def get_event_bus() -> EventBus:
+    """FastAPI dependency returning the active EventBus implementation."""
+    return org_event_bus
 
 
 def _format_sse(ev: OrgEvent) -> str:
@@ -37,6 +42,7 @@ def stream_org_events(
     once: bool = Query(default=False),
     last_event_id: str | None = Header(default=None, alias="Last-Event-ID"),
     ctx: OrgAccessContext = Depends(require_org_permission(Permission.ORG_READ)),
+    bus: EventBus = Depends(get_event_bus),
 ) -> StreamingResponse:
     resume_seq = after_seq
     if last_event_id and last_event_id.strip().isdigit():
@@ -46,7 +52,7 @@ def stream_org_events(
 
     def _gen() -> Iterator[str]:
         if once:
-            events = org_event_bus.recent(
+            events = bus.recent(
                 organization_id=org_id,
                 after_seq=resume_seq,
                 include_internal=include_internal,
@@ -58,7 +64,7 @@ def stream_org_events(
                 yield _format_sse(ev)
             return
 
-        sub = org_event_bus.subscribe(
+        sub = bus.subscribe(
             organization_id=org_id,
             after_seq=resume_seq,
             include_internal=include_internal,

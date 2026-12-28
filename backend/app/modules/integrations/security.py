@@ -14,6 +14,8 @@ from urllib.parse import urlparse
 
 import httpcore
 import httpx
+from cryptography.exceptions import InvalidTag
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from app.core.errors import ValidationAppError
 
@@ -21,6 +23,8 @@ MAX_WEBHOOK_TIMESTAMP_SKEW_SECONDS = 300
 MIN_WEBHOOK_SECRET_LENGTH = 32
 MAX_WEBHOOK_HEADER_LENGTH = 256
 _EVENT_TYPE_RE = re.compile(r"^[a-z][a-z0-9_.-]{1,79}$")
+_KEY_ID_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$")
+_CGNAT_NETWORK = ipaddress.ip_network("100.64.0.0/10")
 
 
 @dataclass(frozen=True)
@@ -96,60 +100,138 @@ def digest_secret(secret: str) -> str:
     return hashlib.sha256(secret.encode("utf-8")).hexdigest()
 
 
-def _derive_subkeys(master_key: str) -> tuple[bytes, bytes]:
-    raw = master_key.encode("utf-8")
-    enc_key = hmac.new(raw, b"webhook-secret-enc-v1", hashlib.sha256).digest()
-    mac_key = hmac.new(raw, b"webhook-secret-mac-v1", hashlib.sha256).digest()
-    return enc_key, mac_key
+def _derive_aes256_key(master_key: str, key_id: str) -> bytes:
+    if not _KEY_ID_RE.match(key_id):
+        raise ValidationAppError("Invalid encryption key_id.", code="invalid_secret_key_id")
+    # Domain-separated HKDF-style SHA-256 derivation for a 32-byte AES-256 key.
+    return hmac.new(
+        master_key.encode("utf-8"),
+        f"webhook-secret-aes256gcm-v2:{key_id}".encode(),
+        hashlib.sha256,
+    ).digest()
 
 
-def _keystream(enc_key: bytes, nonce: bytes, length: int) -> bytes:
-    out = bytearray()
-    counter = 0
-    while len(out) < length:
-        block = hmac.new(enc_key, nonce + counter.to_bytes(8, "big"), hashlib.sha256).digest()
-        out.extend(block)
-        counter += 1
-    return bytes(out[:length])
+def _secret_aad(key_id: str, organization_id: str | None) -> bytes:
+    scope = organization_id or "global"
+    return f"v2:{key_id}:{scope}".encode()
 
 
-def encrypt_secret(plaintext: str, *, master_key: str) -> str:
-    """Encrypt-then-MAC authenticated envelope (stdlib only; no plaintext stored)."""
-    enc_key, mac_key = _derive_subkeys(master_key)
-    nonce = secrets.token_bytes(16)
-    pt = plaintext.encode("utf-8")
-    ks = _keystream(enc_key, nonce, len(pt))
-    ct = bytes(a ^ b for a, b in zip(pt, ks, strict=True))
-    tag = hmac.new(mac_key, nonce + ct, hashlib.sha256).digest()
+def parse_previous_keys(raw: str) -> dict[str, str]:
+    """Parse comma-separated ``key_id:secret`` rotation entries."""
+    out: dict[str, str] = {}
+    for item in raw.split(","):
+        cleaned = item.strip()
+        if not cleaned:
+            continue
+        if ":" not in cleaned:
+            raise ValidationAppError(
+                "Malformed previous webhook encryption key entry (expected key_id:secret).",
+                code="invalid_secret_key_ring",
+            )
+        kid, secret = cleaned.split(":", 1)
+        kid = kid.strip()
+        secret = secret.strip()
+        if not _KEY_ID_RE.match(kid) or not secret:
+            raise ValidationAppError(
+                "Invalid previous webhook encryption key entry.",
+                code="invalid_secret_key_ring",
+            )
+        out[kid] = secret
+    return out
+
+
+def encrypt_secret(
+    plaintext: str,
+    *,
+    master_key: str,
+    key_id: str = "k1",
+    organization_id: str | None = None,
+) -> str:
+    """Encrypt secret using AES-256-GCM (maintained AEAD primitive) with AAD binding.
+
+    Envelope format: ``v2:<key_id>:<b64_nonce_12B>:<b64_ciphertext_and_tag>``.
+    """
+    if not master_key:
+        raise ValidationAppError(
+            "Webhook encryption key is not configured.",
+            code="missing_webhook_encryption_key",
+        )
+    key = _derive_aes256_key(master_key, key_id)
+    nonce = secrets.token_bytes(12)
+    aad = _secret_aad(key_id, organization_id)
+    ct = AESGCM(key).encrypt(nonce, plaintext.encode("utf-8"), aad)
     return (
-        f"v1:{base64.urlsafe_b64encode(nonce).decode()}"
+        f"v2:{key_id}:{base64.urlsafe_b64encode(nonce).decode()}"
         f":{base64.urlsafe_b64encode(ct).decode()}"
-        f":{base64.urlsafe_b64encode(tag).decode()}"
     )
 
 
-def decrypt_secret(envelope: str, *, master_key: str) -> str:
-    """Decrypt and verify an Encrypt-then-MAC secret envelope in constant time."""
+def decrypt_secret(
+    envelope: str,
+    *,
+    master_key: str,
+    key_id: str | None = None,
+    previous_keys: dict[str, str] | None = None,
+    organization_id: str | None = None,
+) -> str:
+    """Decrypt and authenticate an AES-256-GCM ``v2`` secret envelope."""
     parts = envelope.split(":")
-    if len(parts) != 4 or parts[0] != "v1":
-        raise ValidationAppError("Invalid encrypted secret envelope.", code="invalid_secret_state")
-    nonce = base64.urlsafe_b64decode(parts[1])
-    ct = base64.urlsafe_b64decode(parts[2])
-    tag = base64.urlsafe_b64decode(parts[3])
-    enc_key, mac_key = _derive_subkeys(master_key)
-    expected = hmac.new(mac_key, nonce + ct, hashlib.sha256).digest()
-    if not hmac.compare_digest(expected, tag):
-        raise ValidationAppError("Secret envelope integrity check failed.", code="secret_tampered")
-    ks = _keystream(enc_key, nonce, len(ct))
-    return bytes(a ^ b for a, b in zip(ct, ks, strict=True)).decode("utf-8")
+    if len(parts) != 4 or parts[0] != "v2":
+        raise ValidationAppError(
+            "Invalid or unsupported encrypted secret envelope.",
+            code="invalid_secret_state",
+        )
+    env_key_id = parts[1]
+    if not _KEY_ID_RE.match(env_key_id):
+        raise ValidationAppError("Invalid encrypted secret key_id.", code="invalid_secret_state")
+
+    candidate_key: str | None = None
+    if key_id is None or env_key_id == key_id:
+        candidate_key = master_key
+    if previous_keys and env_key_id in previous_keys:
+        candidate_key = previous_keys[env_key_id]
+    if not candidate_key:
+        raise ValidationAppError(
+            f"Unknown webhook encryption key_id '{env_key_id}'.",
+            code="unknown_secret_key_id",
+        )
+
+    try:
+        nonce = base64.urlsafe_b64decode(parts[2])
+        ct = base64.urlsafe_b64decode(parts[3])
+    except Exception as exc:
+        raise ValidationAppError(
+            "Malformed encrypted secret encoding.", code="invalid_secret_state"
+        ) from exc
+    if len(nonce) != 12:
+        raise ValidationAppError(
+            "Invalid encrypted secret nonce length.", code="invalid_secret_state"
+        )
+
+    key = _derive_aes256_key(candidate_key, env_key_id)
+    aad = _secret_aad(env_key_id, organization_id)
+    try:
+        plaintext = AESGCM(key).decrypt(nonce, ct, aad)
+    except InvalidTag as exc:
+        raise ValidationAppError(
+            "Secret envelope authentication check failed.", code="secret_tampered"
+        ) from exc
+    return plaintext.decode("utf-8")
 
 
 def _is_prohibited_ip(ip_str: str) -> bool:
-    ip = ipaddress.ip_address(ip_str)
+    """Fail-closed global-routability check rejecting all non-global / special-use ranges."""
+    try:
+        ip = ipaddress.ip_address(ip_str)
+    except ValueError:
+        return True
     if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
         ip = ip.ipv4_mapped
+    if isinstance(ip, ipaddress.IPv4Address) and ip in _CGNAT_NETWORK:
+        return True
     return (
-        ip.is_private
+        not ip.is_global
+        or ip.is_private
         or ip.is_loopback
         or ip.is_link_local
         or ip.is_multicast
@@ -258,6 +340,12 @@ class PinnedIPNetworkBackend(httpcore.NetworkBackend):
         local_address: str | None = None,
         socket_options: Any = None,
     ) -> httpcore.NetworkStream:
+        requested_host = host.strip().lower().rstrip(".")
+        if requested_host != self._target.hostname or port != self._target.port:
+            raise ValidationAppError(
+                "Pinned webhook transport rejected unexpected host or port.",
+                code="ssrf_target_mismatch",
+            )
         if not self._target.validated_ips:
             raise ValidationAppError(
                 "No validated IP addresses available for pinned connection.",

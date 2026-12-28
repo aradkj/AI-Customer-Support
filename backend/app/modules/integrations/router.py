@@ -10,6 +10,7 @@ from app.core.errors import AppError
 from app.modules.integrations.models import IntegrationInstance, WebhookDelivery
 from app.modules.integrations.schemas import (
     CreateIntegrationRequest,
+    DeliveryMetricsResponse,
     InboundWebhookResult,
     IntegrationResponse,
     RotateSecretRequest,
@@ -68,6 +69,19 @@ def create_integration(
         config=payload.config,
     )
     return IntegrationResponse.model_validate(inst, from_attributes=True)
+
+
+@router.get(
+    "/deliveries/metrics",
+    response_model=DeliveryMetricsResponse,
+    summary="Bounded tenant-safe webhook delivery operational metrics",
+)
+def get_delivery_metrics(
+    ctx: OrgAccessContext = Depends(require_org_permission(Permission.INTEGRATION_READ)),
+    db: Session = Depends(get_db),
+) -> DeliveryMetricsResponse:
+    metrics = IntegrationService().get_delivery_metrics(db, organization_id=ctx.organization.id)
+    return DeliveryMetricsResponse(**metrics)
 
 
 @router.get(
@@ -202,7 +216,7 @@ def list_deliveries(
 @router.post(
     "/{integration_id}/deliveries/{delivery_id}/retry",
     response_model=WebhookDeliveryResponse,
-    summary="Atomically retry a failed webhook delivery",
+    summary="Atomically retry a due failed webhook delivery using the original payload",
 )
 def retry_delivery(
     integration_id: str,
@@ -215,6 +229,30 @@ def retry_delivery(
         organization_id=ctx.organization.id,
         integration_id=integration_id,
         delivery_id=delivery_id,
+        actor=ctx.user,
+        force=False,
+    )
+    return WebhookDeliveryResponse.model_validate(delivery, from_attributes=True)
+
+
+@router.post(
+    "/{integration_id}/deliveries/{delivery_id}/force-retry",
+    response_model=WebhookDeliveryResponse,
+    summary="Audited manual force-retry overriding next_retry_at (respects max_attempts)",
+)
+def force_retry_delivery(
+    integration_id: str,
+    delivery_id: str,
+    ctx: OrgAccessContext = Depends(require_org_permission(Permission.INTEGRATION_MANAGE)),
+    db: Session = Depends(get_db),
+) -> WebhookDeliveryResponse:
+    delivery = IntegrationService().retry_delivery(
+        db,
+        organization_id=ctx.organization.id,
+        integration_id=integration_id,
+        delivery_id=delivery_id,
+        actor=ctx.user,
+        force=True,
     )
     return WebhookDeliveryResponse.model_validate(delivery, from_attributes=True)
 

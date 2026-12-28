@@ -3,6 +3,7 @@
 import json
 import socket
 import time
+from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
 import httpx
@@ -230,6 +231,9 @@ def test_inbound_size_limit_disabled_integration_rotation_and_retry(
     assert delivery.status == "failed"
     assert delivery.attempts == 1
     assert delivery.next_retry_at is not None
+
+    delivery.next_retry_at = datetime.now(UTC) - timedelta(seconds=1)
+    db_session.commit()
 
     ok_client = httpx.Client(
         transport=httpx.MockTransport(lambda _req: httpx.Response(200, text="ok"))

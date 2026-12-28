@@ -25,6 +25,7 @@ from app.modules.agent.models import ConversationMessage
 from app.modules.audit.service import AuditService
 from app.modules.auth.models import User
 from app.modules.events.bus import org_event_bus
+from app.modules.integrations.outbox import enqueue_org_event
 from app.modules.organizations.models import OrganizationMembership
 from app.modules.organizations.permissions import Permission, has_permission
 from app.modules.tickets.models import (
@@ -403,6 +404,21 @@ class TicketService:
                 "conversation_id": conversation_id,
             },
         )
+        event_payload = {
+            "ticket_id": ticket.id,
+            "ticket_number": ticket.ticket_number,
+            "status": ticket.status,
+            "priority": ticket.priority,
+            "category": ticket.category,
+            "source": ticket.source,
+        }
+        enqueue_org_event(
+            session,
+            organization_id=organization_id,
+            event_type="ticket.created",
+            payload=event_payload,
+            idempotency_key=f"ticket.created:{ticket.id}:v{ticket.version}",
+        )
         session.flush()
         session.commit()
         org_event_bus.publish(
@@ -548,6 +564,20 @@ class TicketService:
                     "priority": prio.value,
                 },
             )
+            enqueue_org_event(
+                session,
+                organization_id=organization_id,
+                event_type="ticket.created",
+                payload={
+                    "ticket_id": ticket.id,
+                    "ticket_number": ticket.ticket_number,
+                    "status": ticket.status,
+                    "priority": ticket.priority,
+                    "category": ticket.category,
+                    "source": ticket.source,
+                },
+                idempotency_key=f"ticket.created:{ticket.id}:v{ticket.version}",
+            )
             session.flush()
             session.commit()
             return ticket, True
@@ -629,6 +659,18 @@ class TicketService:
                 "previous_assignee_id": prev_assignee,
                 "new_assignee_id": assignee_user_id,
             },
+        )
+        enqueue_org_event(
+            session,
+            organization_id=organization_id,
+            event_type="ticket.assigned",
+            payload={
+                "ticket_id": updated.id,
+                "ticket_number": updated.ticket_number,
+                "status": updated.status,
+                "assigned_to_user_id": assignee_user_id,
+            },
+            idempotency_key=f"ticket.assigned:{updated.id}:v{updated.version}",
         )
         session.flush()
         session.commit()
@@ -770,6 +812,27 @@ class TicketService:
                 "reason": reason.strip()[:200],
             },
         )
+        status_payload = {
+            "ticket_id": updated.id,
+            "ticket_number": updated.ticket_number,
+            "from_status": current.value,
+            "to_status": target_status.value,
+        }
+        enqueue_org_event(
+            session,
+            organization_id=organization_id,
+            event_type="ticket.status_changed",
+            payload=status_payload,
+            idempotency_key=f"ticket.status_changed:{updated.id}:v{updated.version}",
+        )
+        if action in {"ticket.resolved", "ticket.closed", "ticket.reopened"}:
+            enqueue_org_event(
+                session,
+                organization_id=organization_id,
+                event_type=action,
+                payload=status_payload,
+                idempotency_key=f"{action}:{updated.id}:v{updated.version}",
+            )
         session.flush()
         session.commit()
         return updated
@@ -810,6 +873,18 @@ class TicketService:
                 "new_priority": priority.value,
                 "reason": reason.strip()[:200],
             },
+        )
+        enqueue_org_event(
+            session,
+            organization_id=organization_id,
+            event_type="ticket.priority_changed",
+            payload={
+                "ticket_id": updated.id,
+                "ticket_number": updated.ticket_number,
+                "previous_priority": prev,
+                "new_priority": priority.value,
+            },
+            idempotency_key=f"ticket.priority_changed:{updated.id}:v{updated.version}",
         )
         session.flush()
         session.commit()
@@ -1073,6 +1148,20 @@ class TicketService:
             outcome=AuditOutcome.SUCCESS,
             metadata={"message_type": message_type.value, "is_internal": is_internal},
         )
+        # SECURITY: internal notes MUST NOT be enqueued to external webhooks.
+        if not is_internal:
+            enqueue_org_event(
+                session,
+                organization_id=organization_id,
+                event_type=action,
+                payload={
+                    "ticket_id": ticket.id,
+                    "ticket_number": ticket.ticket_number,
+                    "message_id": msg.id,
+                    "message_type": message_type.value,
+                },
+                idempotency_key=f"{action}:{ticket.id}:{msg.id}",
+            )
         session.flush()
         session.commit()
         org_event_bus.publish(

@@ -6,6 +6,7 @@ from typing import Any
 
 from sqlalchemy import (
     JSON,
+    Boolean,
     CheckConstraint,
     DateTime,
     ForeignKey,
@@ -73,7 +74,7 @@ class IntegrationInstance(Base):
 
 
 class WebhookDelivery(Base):
-    """Idempotent outbound webhook delivery record."""
+    """Durable, idempotent outbound webhook delivery/outbox record."""
 
     __tablename__ = "webhook_deliveries"
 
@@ -89,11 +90,19 @@ class WebhookDelivery(Base):
     )
     event_type: Mapped[str] = mapped_column(String(80), nullable=False)
     idempotency_key: Mapped[str] = mapped_column(String(120), nullable=False)
+    payload_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    payload_version: Mapped[str] = mapped_column(String(16), nullable=False, default="v1")
     status: Mapped[str] = mapped_column(String(24), nullable=False, default="pending")
     attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     max_attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=3)
+    terminal_failure: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     http_status: Mapped[int | None] = mapped_column(Integer, nullable=True)
     last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    lease_owner: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    lease_expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    last_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     next_retry_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
@@ -105,7 +114,7 @@ class WebhookDelivery(Base):
 
     __table_args__ = (
         CheckConstraint(
-            "status IN ('pending', 'delivered', 'failed', 'skipped')",
+            "status IN ('pending', 'processing', 'delivered', 'failed', 'skipped')",
             name="ck_webhook_deliveries_status",
         ),
         UniqueConstraint(
@@ -119,6 +128,12 @@ class WebhookDelivery(Base):
             "organization_id",
             "integration_id",
             "created_at",
+        ),
+        Index(
+            "ix_webhook_deliveries_due",
+            "status",
+            "next_retry_at",
+            "lease_expires_at",
         ),
     )
 
