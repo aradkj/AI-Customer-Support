@@ -144,6 +144,18 @@ class WebhookDeliveryWorker:
             return [str(r[0]) for r in rows]
 
         # SQLite dev/test round-robin cursor fallback backed by webhook_scheduler_state.
+        # Atomic idempotent singleton initialization prevents UNIQUE constraint races
+        # when multiple workers start against an empty table.
+        # NOTE: SQLite does not support ``SELECT ... FOR UPDATE``; strict multi-replica
+        # cursor serialization is guaranteed on PostgreSQL via the discovery RPC.
+        session.execute(
+            text(
+                "INSERT INTO webhook_scheduler_state (id, last_org_id, updated_at) "
+                "VALUES ('default', NULL, :u) "
+                "ON CONFLICT(id) DO NOTHING"
+            ),
+            {"u": now},
+        )
         cursor_row = session.execute(
             text("SELECT last_org_id FROM webhook_scheduler_state WHERE id = 'default'")
         ).first()
@@ -198,22 +210,13 @@ class WebhookDeliveryWorker:
             results.extend(wrap)
 
         new_cursor = results[-1] if results else None
-        if cursor_row is None:
-            session.execute(
-                text(
-                    "INSERT INTO webhook_scheduler_state (id, last_org_id, updated_at) "
-                    "VALUES ('default', :c, :u)"
-                ),
-                {"c": new_cursor, "u": now},
-            )
-        else:
-            session.execute(
-                text(
-                    "UPDATE webhook_scheduler_state SET last_org_id = :c, updated_at = :u "
-                    "WHERE id = 'default'"
-                ),
-                {"c": new_cursor, "u": now},
-            )
+        session.execute(
+            text(
+                "UPDATE webhook_scheduler_state SET last_org_id = :c, updated_at = :u "
+                "WHERE id = 'default'"
+            ),
+            {"c": new_cursor, "u": now},
+        )
         return results
 
     def _recover_expired_leases(self, session: Session, *, now: datetime) -> int:

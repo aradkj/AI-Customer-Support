@@ -309,3 +309,33 @@ def test_concurrent_workers_do_not_double_deliver_same_record(db_session: Sessio
 
     assert sum(results) == 10
     assert sorted(seen) == list(range(10))
+
+
+@pytest.mark.integration
+def test_concurrent_scheduler_init_empty_table_no_integrity_error(db_session: Session) -> None:
+    """Reproduce CI run 52331670475: two workers initializing empty webhook_scheduler_state."""
+    if db_session.bind is not None and db_session.bind.dialect.name == "postgresql":
+        # PostgreSQL initializes the row in migration 0012 and enforces ownership.
+        return
+
+    sf = sessionmaker(bind=db_session.get_bind(), expire_on_commit=False)
+    now = datetime.now(UTC)
+    for _iteration in range(20):
+        with sf() as setup:
+            setup.execute(text("DELETE FROM webhook_scheduler_state"))
+            setup.commit()
+
+        barrier = threading.Barrier(2)
+
+        def run_init(b: threading.Barrier = barrier) -> int:
+            w = WebhookDeliveryWorker(session_factory=sf, resolve_dns=False)
+            b.wait()
+            return w.run_once(now=now)
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            res = list(pool.map(lambda _: run_init(), range(2)))
+
+        assert res == [0, 0]
+        with sf() as check:
+            rows = check.execute(text("SELECT id FROM webhook_scheduler_state")).all()
+            assert rows == [("default",)]
