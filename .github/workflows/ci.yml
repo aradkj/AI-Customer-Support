@@ -216,7 +216,7 @@ jobs:
           STATUS=$?
           cat ../e2e_pw.log
           if [ $STATUS -ne 0 ]; then
-            summary=$(tail -n 30 ../e2e_pw.log | sed ':a;N;$!ba;s/\n/%0A/g')
+            summary=$( (tail -n 15 ../e2e_pw.log; echo "--- BACKEND ---"; tail -n 15 ../e2e_backend.log; echo "--- MIGRATE ---"; tail -n 10 ../e2e_migrate.log) | sed ':a;N;$!ba;s/\n/%0A/g')
             echo "::error title=Playwright E2E Failure::${summary}"
           fi
           kill $BACK_PID $FRONT_PID || true
