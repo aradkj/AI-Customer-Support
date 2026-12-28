@@ -47,6 +47,7 @@ test("end-to-end auth, org isolation, ticketing, internal notes, integrations & 
   await expect(page.getByLabel("Organization")).toBeVisible();
 
   // B. Customer Support Chat: create conversation & send message
+  await page.getByRole("button", { name: "Support Chat" }).click();
   await page.getByLabel("New Conversation").fill("E2E Support Chat");
   await page.getByRole("button", { name: "+ New Conversation" }).click();
   await page.getByPlaceholder("Ask a support question...").fill("Please let me talk to a human agent");
