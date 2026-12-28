@@ -6,8 +6,9 @@
 - **Repository:** `https://github.com/aradkj/AI-Customer-Support.git`
 - **Branch:** `main`
 - **Starting HEAD:** `50ec4665ec1a63307d4fa72acf8f4c6a86b7a30b`
-- **Implementation SHA:** *(pending commit & push)*
-- **CI Run (implementation):** *(pending GitHub Actions verification)*
+- **Main Implementation SHA:** `c87a70f7f8e911029ffccc73e4971d8afcbd9c9f`
+- **Verified Implementation HEAD (incl. E2E fixes):** `a14c2b894a53bbe81976aabe658ebd7e1a071a13`
+- **CI Run (5/5 passed):** `52323587566` — https://github.com/aradkj/AI-Customer-Support/actions/runs/52323587566
 - **Architecture:** Modular Monolith + single-agent **LangGraph** workflow + React 18 / TypeScript / Vite 6
 
 ## Summary of Hardening & Completions
@@ -36,14 +37,27 @@
 
 ### 5. Automated Playwright Browser E2E (`frontend/e2e/platform.spec.ts`)
 - Added real Chromium Playwright E2E coverage wired into GitHub Actions (`Browser E2E (Playwright)`) against live FastAPI + live Vite covering: Auth & two-org switching isolation, Customer Support Chat handoff, Operator Inbox internal-note privacy vs customer portal, Integrations (`reference_echo` create, test event, disable), and Persian RTL (`dir="rtl"`).
+- **Real bugs caught & fixed by Playwright E2E:**
+  - `ce2e695a8ae8f6f63308216d8618a5fee6359a28`: `POST /api/v1/auth/register` returns `UserProfile`, not tokens; updated `client.ts` & `AuthOrgContext.register()` to call `api.login()` after `api.register()`.
+  - `a3c93aea9316c1dec985a037f49c3744a08ffdf5`: `GET /api/v1/organizations` returns `{ items, total }` paginated envelope, not a bare array; unwrapped in `client.ts` & `AuthOrgContext.refreshOrgs()`.
+- **E2E test stabilization commits:** `777bc9c`, `968b9b4`, `ed64d20`, `94ab038`, `a14c2b8` (explicitly selecting Org One before creating ticket since `list_accessible_organizations` orders by `created_at DESC`).
 
 ## Verification Results
 
 ### Local Verification
-- **Frontend strict TypeScript & Vite build:** passed (`188.72 kB`, `446ms`).
+- **Frontend strict TypeScript & Vite build:** passed (`188.75 kB`, `399ms`).
 - **Backend Ruff format & lint:** `148 files already formatted`, `All checks passed!`.
 - **SQLite Alembic round-trip (`0001`–`0009`):** passed.
 - **Full SQLite Pytest suite:** `124 passed, 9 skipped (PG-only), 0 failed` in `58.49s` (**87% total coverage**).
+
+### GitHub Actions CI (`52323587566` on `a14c2b894a53bbe81976aabe658ebd7e1a071a13`)
+| Job ID | Job Name | Status | Conclusion |
+| --- | --- | --- | --- |
+| `161824239345` | Backend (Lint, Migrations, Tests) | completed | **success** |
+| `161824239725` | PostgreSQL Migrations & RLS Integration Tests | completed | **success** |
+| `161824239766` | Validate Docker Compose | completed | **success** |
+| `161824239797` | Frontend (Typecheck & Build) | completed | **success** |
+| `161824240266` | Browser E2E (Playwright) | completed | **success** |
 
 ## Remaining Limitations & Deployment Requirements
 - `InMemoryEventBus` is single-worker/process-local; multi-replica deployments must attach a shared `EventBus` implementation (e.g. Redis Pub/Sub/Streams).
