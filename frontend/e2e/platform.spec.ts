@@ -70,8 +70,8 @@ test("end-to-end auth, org isolation, ticketing, internal notes, integrations & 
 
   // Verify internal note NEVER appears in Customer Tickets portal
   await page.getByRole("button", { name: "My Tickets" }).click();
-  await expect(page.getByText("SUP-000001")).toBeVisible();
-  await page.getByText("SUP-000001").click();
+  await expect(page.getByText("SUP-000001").first()).toBeVisible();
+  await page.getByText("SUP-000001").first().click();
   await expect(page.getByText("E2E_PUBLIC_REPLY")).toBeVisible();
   await expect(page.getByText("E2E_SECRET_INTERNAL_NOTE")).toHaveCount(0);
 
