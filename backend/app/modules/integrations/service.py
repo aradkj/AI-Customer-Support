@@ -29,7 +29,7 @@ from app.modules.integrations.security import (
     MIN_WEBHOOK_SECRET_LENGTH,
     compute_webhook_signature,
     create_pinned_http_client,
-    decrypt_secret,
+    decrypt_secret_with_legacy,
     digest_secret,
     encrypt_secret,
     generate_webhook_secret,
@@ -59,13 +59,7 @@ def _utc_now() -> datetime:
 
 def _encryption_params() -> tuple[str, str, dict[str, str]]:
     settings = get_settings()
-    if settings.is_production and (
-        not settings.webhook_encryption_key or len(settings.webhook_encryption_key.strip()) < 32
-    ):
-        raise ValidationAppError(
-            "Dedicated WEBHOOK_ENCRYPTION_KEY is required in production.",
-            code="missing_webhook_encryption_key",
-        )
+    settings.validate_webhook_encryption_config()
     master = settings.webhook_encryption_key or settings.secret_key
     prev = parse_previous_keys(settings.webhook_encryption_previous_keys)
     return master, settings.webhook_encryption_key_id, prev
@@ -106,15 +100,54 @@ class IntegrationService:
             organization_id=organization_id,
         )
 
-    def _decrypt_for_org(self, envelope: str, *, organization_id: str) -> str:
+    def _decrypt_for_org(
+        self,
+        envelope: str,
+        *,
+        organization_id: str,
+        session: Session | None = None,
+        inst: IntegrationInstance | None = None,
+    ) -> str:
         master, key_id, prev = _encryption_params()
-        return decrypt_secret(
+        plaintext, is_legacy = decrypt_secret_with_legacy(
             envelope,
             master_key=master,
             key_id=key_id,
             previous_keys=prev,
             organization_id=organization_id,
         )
+        # Lazy compare-and-swap migration: never overwrite a concurrent secret rotation.
+        if is_legacy and session is not None and inst is not None:
+            new_env = encrypt_secret(
+                plaintext,
+                master_key=master,
+                key_id=key_id,
+                organization_id=organization_id,
+            )
+            now = _utc_now()
+            upd = session.execute(
+                update(IntegrationInstance)
+                .where(
+                    IntegrationInstance.id == inst.id,
+                    IntegrationInstance.organization_id == organization_id,
+                    IntegrationInstance.signing_secret_encrypted == envelope,
+                )
+                .values(signing_secret_encrypted=new_env, updated_at=now)
+                .execution_options(synchronize_session=False)
+            )
+            if upd.rowcount == 1:  # type: ignore[attr-defined]
+                inst.signing_secret_encrypted = new_env
+                self._audit.record(
+                    session,
+                    action="integration.secret_migrated_v1_to_v2",
+                    target_type="integration_instance",
+                    target_id=inst.id,
+                    organization_id=organization_id,
+                    outcome=AuditOutcome.SUCCESS,
+                    metadata={"new_key_id": key_id, "secret_hint": inst.secret_hint},
+                )
+                session.flush()
+        return plaintext
 
     def create_instance(
         self,
@@ -347,6 +380,7 @@ class IntegrationService:
         organization_id: str,
         http_client: httpx.Client | None,
         resolve_dns: bool,
+        session: Session | None = None,
     ) -> None:
         target = resolve_and_validate_outbound_webhook_url(
             inst.endpoint_url or "", resolve_dns=resolve_dns
@@ -370,7 +404,10 @@ class IntegrationService:
         }
         if inst.signing_secret_encrypted:
             raw_secret = self._decrypt_for_org(
-                inst.signing_secret_encrypted, organization_id=organization_id
+                inst.signing_secret_encrypted,
+                organization_id=organization_id,
+                session=session,
+                inst=inst,
             )
             headers["X-Signature-256"] = compute_webhook_signature(
                 secret=raw_secret, timestamp=ts, body=body
@@ -436,6 +473,7 @@ class IntegrationService:
                     organization_id=organization_id,
                     http_client=http_client,
                     resolve_dns=resolve_dns,
+                    session=session,
                 )
         except ValidationAppError as exc:
             is_permanent = exc.code in _PERMANENT_ERROR_CODES

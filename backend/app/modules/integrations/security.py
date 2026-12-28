@@ -219,6 +219,97 @@ def decrypt_secret(
     return plaintext.decode("utf-8")
 
 
+def _derive_legacy_v1_subkeys(master_key: str) -> tuple[bytes, bytes]:
+    raw = master_key.encode("utf-8")
+    enc_key = hmac.new(raw, b"webhook-secret-enc-v1", hashlib.sha256).digest()
+    mac_key = hmac.new(raw, b"webhook-secret-mac-v1", hashlib.sha256).digest()
+    return enc_key, mac_key
+
+
+def _legacy_v1_keystream(enc_key: bytes, nonce: bytes, length: int) -> bytes:
+    out = bytearray()
+    counter = 0
+    while len(out) < length:
+        block = hmac.new(enc_key, nonce + counter.to_bytes(8, "big"), hashlib.sha256).digest()
+        out.extend(block)
+        counter += 1
+    return bytes(out[:length])
+
+
+def decrypt_legacy_v1_secret(envelope: str, *, master_key: str) -> str:
+    """Authenticate and decrypt a genuine Phase 6.1 ``v1`` Encrypt-then-MAC envelope.
+
+    Matches the exact historical Phase 6.1 implementation (commit ``c87a70f``).
+    Only used for transitional migration to AES-256-GCM ``v2``; never emits ``v1``.
+    """
+    parts = envelope.split(":")
+    if len(parts) != 4 or parts[0] != "v1":
+        raise ValidationAppError(
+            "Invalid legacy v1 encrypted secret envelope.", code="invalid_secret_state"
+        )
+    try:
+        nonce = base64.urlsafe_b64decode(parts[1])
+        ct = base64.urlsafe_b64decode(parts[2])
+        tag = base64.urlsafe_b64decode(parts[3])
+    except Exception as exc:
+        raise ValidationAppError(
+            "Malformed legacy v1 encrypted secret encoding.", code="invalid_secret_state"
+        ) from exc
+    if len(nonce) != 16 or len(tag) != 32:
+        raise ValidationAppError(
+            "Invalid legacy v1 encrypted secret dimensions.", code="invalid_secret_state"
+        )
+    enc_key, mac_key = _derive_legacy_v1_subkeys(master_key)
+    expected = hmac.new(mac_key, nonce + ct, hashlib.sha256).digest()
+    if not hmac.compare_digest(expected, tag):
+        raise ValidationAppError(
+            "Legacy v1 secret envelope integrity check failed.", code="secret_tampered"
+        )
+    ks = _legacy_v1_keystream(enc_key, nonce, len(ct))
+    return bytes(a ^ b for a, b in zip(ct, ks, strict=True)).decode("utf-8")
+
+
+def decrypt_secret_with_legacy(
+    envelope: str,
+    *,
+    master_key: str,
+    key_id: str | None = None,
+    previous_keys: dict[str, str] | None = None,
+    organization_id: str | None = None,
+) -> tuple[str, bool]:
+    """Dual-read ``v2`` (AES-256-GCM) and genuine legacy ``v1`` envelopes.
+
+    Returns ``(plaintext, is_legacy_v1)``. Callers should lazily re-encrypt legacy
+    values using ``encrypt_secret`` with a conditional compare-and-swap UPDATE.
+    """
+    if envelope.startswith("v1:"):
+        # Try active master key first, then any configured previous keys for rotation continuity.
+        candidates = [master_key]
+        if previous_keys:
+            candidates.extend(previous_keys.values())
+        last_err: ValidationAppError | None = None
+        for cand in candidates:
+            if not cand:
+                continue
+            try:
+                return decrypt_legacy_v1_secret(envelope, master_key=cand), True
+            except ValidationAppError as exc:
+                last_err = exc
+        raise last_err or ValidationAppError(
+            "Legacy v1 secret decryption failed.", code="secret_tampered"
+        )
+    return (
+        decrypt_secret(
+            envelope,
+            master_key=master_key,
+            key_id=key_id,
+            previous_keys=previous_keys,
+            organization_id=organization_id,
+        ),
+        False,
+    )
+
+
 def _is_prohibited_ip(ip_str: str) -> bool:
     """Fail-closed global-routability check rejecting all non-global / special-use ranges."""
     try:

@@ -29,10 +29,10 @@ jobs:
           pip install ".[dev]"
 
       - name: Run Ruff lint
-        run: ruff check app tests alembic/env.py alembic/versions/0002_phase1_core_tenant_auth.py alembic/versions/0003_phase2_documents_knowledge_rag.py alembic/versions/0004_phase3_providers_routing_usage.py alembic/versions/0005_phase4_conversations_agent.py alembic/versions/0006_phase5_ticketing_handoff.py alembic/versions/0007_phase5_1_ticket_counters.py alembic/versions/0008_phase6_integrations_events.py alembic/versions/0009_phase6_1_webhook_retries.py alembic/versions/0010_phase6_2_durable_outbox.py
+        run: ruff check app tests alembic/env.py alembic/versions/0002_phase1_core_tenant_auth.py alembic/versions/0003_phase2_documents_knowledge_rag.py alembic/versions/0004_phase3_providers_routing_usage.py alembic/versions/0005_phase4_conversations_agent.py alembic/versions/0006_phase5_ticketing_handoff.py alembic/versions/0007_phase5_1_ticket_counters.py alembic/versions/0008_phase6_integrations_events.py alembic/versions/0009_phase6_1_webhook_retries.py alembic/versions/0010_phase6_2_durable_outbox.py alembic/versions/0011_phase6_2_1_worker_discovery.py
 
       - name: Check formatting
-        run: ruff format --check app tests alembic/env.py alembic/versions/0002_phase1_core_tenant_auth.py alembic/versions/0003_phase2_documents_knowledge_rag.py alembic/versions/0004_phase3_providers_routing_usage.py alembic/versions/0005_phase4_conversations_agent.py alembic/versions/0006_phase5_ticketing_handoff.py alembic/versions/0007_phase5_1_ticket_counters.py alembic/versions/0008_phase6_integrations_events.py alembic/versions/0009_phase6_1_webhook_retries.py alembic/versions/0010_phase6_2_durable_outbox.py
+        run: ruff format --check app tests alembic/env.py alembic/versions/0002_phase1_core_tenant_auth.py alembic/versions/0003_phase2_documents_knowledge_rag.py alembic/versions/0004_phase3_providers_routing_usage.py alembic/versions/0005_phase4_conversations_agent.py alembic/versions/0006_phase5_ticketing_handoff.py alembic/versions/0007_phase5_1_ticket_counters.py alembic/versions/0008_phase6_integrations_events.py alembic/versions/0009_phase6_1_webhook_retries.py alembic/versions/0010_phase6_2_durable_outbox.py alembic/versions/0011_phase6_2_1_worker_discovery.py
 
       - name: Verify Alembic migrations (SQLite)
         env:
@@ -98,22 +98,30 @@ jobs:
           alembic downgrade base
           alembic upgrade head
 
-      - name: Create non-superuser app role for strict RLS verification
+      - name: Create non-superuser app and webhook_worker roles for strict RLS verification
         run: |
           python -c "
           import psycopg
           with psycopg.connect('postgresql://support:support@localhost:5432/support_platform_test', autocommit=True) as conn:
+              conn.execute(\"DROP ROLE IF EXISTS webhook_worker\")
               conn.execute(\"DROP ROLE IF EXISTS app_runtime\")
               conn.execute(\"CREATE ROLE app_runtime LOGIN PASSWORD 'app_runtime' NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE\")
               conn.execute(\"GRANT USAGE ON SCHEMA public TO app_runtime\")
               conn.execute(\"GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO app_runtime\")
               conn.execute(\"GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO app_runtime\")
+              conn.execute(\"CREATE ROLE webhook_worker LOGIN PASSWORD 'webhook_worker' NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE\")
+              conn.execute(\"GRANT USAGE ON SCHEMA public TO webhook_worker\")
+              conn.execute(\"GRANT SELECT, UPDATE ON TABLE public.webhook_deliveries TO webhook_worker\")
+              conn.execute(\"GRANT SELECT, UPDATE ON TABLE public.integration_instances TO webhook_worker\")
+              conn.execute(\"GRANT INSERT ON TABLE public.audit_events TO webhook_worker\")
+              conn.execute(\"GRANT EXECUTE ON FUNCTION public.webhook_worker_discover_due_orgs(timestamptz, integer) TO webhook_worker\")
           "
 
       - name: Run full Pytest suite including PostgreSQL RLS tests (non-superuser role)
         env:
           DATABASE_URL: postgresql+psycopg://app_runtime:app_runtime@localhost:5432/support_platform_test
           TEST_DATABASE_URL: postgresql+psycopg://app_runtime:app_runtime@localhost:5432/support_platform_test
+          WEBHOOK_WORKER_DATABASE_URL: postgresql+psycopg://webhook_worker:webhook_worker@localhost:5432/support_platform_test
         run: |
           set +e
           pytest -rs --tb=short > pytest_pg.log 2>&1

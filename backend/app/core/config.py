@@ -1,5 +1,6 @@
 """Application settings loaded from environment variables."""
 
+import re
 from functools import lru_cache
 from typing import Literal
 
@@ -88,7 +89,7 @@ class Settings(BaseSettings):
     agent_max_excerpt_chars: int = Field(default=1200, ge=200, le=4000)
     agent_max_graph_steps: int = Field(default=20, ge=5, le=50)
 
-    # Integrations & Webhooks (Phase 6.1 / 6.2)
+    # Integrations & Webhooks (Phase 6.1 / 6.2 / 6.2.1)
     webhook_max_body_bytes: int = Field(default=262144, ge=1024, le=10485760)
     webhook_max_payload_bytes: int = Field(default=131072, ge=1024, le=1048576)
     webhook_max_attempts: int = Field(default=3, ge=1, le=10)
@@ -96,6 +97,7 @@ class Settings(BaseSettings):
     webhook_encryption_key: str = ""
     webhook_encryption_key_id: str = "k1"
     webhook_encryption_previous_keys: str = ""
+    webhook_worker_database_url: str = ""
     webhook_lease_seconds: int = Field(default=60, ge=5, le=600)
     webhook_worker_poll_seconds: float = Field(default=2.0, ge=0.2, le=60.0)
     webhook_worker_batch_size: int = Field(default=20, ge=1, le=200)
@@ -125,19 +127,63 @@ class Settings(BaseSettings):
     def is_production(self) -> bool:
         return self.app_env == "production"
 
+    def validate_webhook_encryption_config(self) -> None:
+        """Validate encryption key ID, key ring uniqueness, and production key strength."""
+        key_id_re = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$")
+        if not key_id_re.match(self.webhook_encryption_key_id):
+            raise ValueError("WEBHOOK_ENCRYPTION_KEY_ID format is invalid.")
+
+        seen_ids: set[str] = {self.webhook_encryption_key_id}
+        for item in self.webhook_encryption_previous_keys.split(","):
+            cleaned = item.strip()
+            if not cleaned:
+                continue
+            if ":" not in cleaned:
+                raise ValueError(
+                    "WEBHOOK_ENCRYPTION_PREVIOUS_KEYS entries must use 'key_id:secret' format."
+                )
+            kid, secret = cleaned.split(":", 1)
+            kid = kid.strip()
+            secret = secret.strip()
+            if not key_id_re.match(kid) or not secret:
+                raise ValueError("Malformed entry in WEBHOOK_ENCRYPTION_PREVIOUS_KEYS.")
+            if kid in seen_ids:
+                raise ValueError(
+                    f"Duplicate key_id '{kid}' in webhook encryption key ring configuration."
+                )
+            seen_ids.add(kid)
+
+        if self.is_production:
+            key = self.webhook_encryption_key.strip()
+            if not key or len(key) < 32:
+                raise ValueError(
+                    "WEBHOOK_ENCRYPTION_KEY must be set to a dedicated secret "
+                    "(>= 32 characters) in production."
+                )
+            lower = key.lower()
+            forbidden_markers = (
+                "dev-only-",
+                "change-me",
+                "placeholder",
+                "dev-only-webhook-encryption-key",
+            )
+            if any(marker in lower for marker in forbidden_markers):
+                raise ValueError(
+                    "WEBHOOK_ENCRYPTION_KEY must not use a development/placeholder value "
+                    "in production."
+                )
+            if len(set(key)) < 8:
+                raise ValueError(
+                    "WEBHOOK_ENCRYPTION_KEY has insufficient character entropy for production."
+                )
+
     def validate_production_safety(self) -> None:
         """Fail fast if unsafe defaults are used in production."""
         if self.is_production and self.secret_key.startswith("dev-only-"):
             raise ValueError("SECRET_KEY must be set to a strong secret in production.")
         if self.is_production and self.debug:
             raise ValueError("DEBUG must be false in production.")
-        if self.is_production and (
-            not self.webhook_encryption_key or len(self.webhook_encryption_key.strip()) < 32
-        ):
-            raise ValueError(
-                "WEBHOOK_ENCRYPTION_KEY must be set to a dedicated secret "
-                "(>= 32 characters) in production."
-            )
+        self.validate_webhook_encryption_config()
 
 
 @lru_cache
