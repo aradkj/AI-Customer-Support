@@ -6,9 +6,8 @@
 - **Repository:** `https://github.com/aradkj/AI-Customer-Support.git`
 - **Branch:** `main`
 - **Starting HEAD:** `e44de3d18ca1d837b493517f0d357516eadc6b2d`
-- **Implementation SHA:** *(pending commit & push)*
-- **Final Documentation SHA:** *(pending final docs commit)*
-- **CI Run (implementation):** *(pending GitHub Actions verification)*
+- **Implementation SHA:** `676ef769c7897b6632b5c9ffbe705239a73ca5be`
+- **CI Run (implementation):** [`52306289362`](https://github.com/aradkj/AI-Customer-Support/actions/runs/52306289362) — **success (4/4 jobs passed)**
 - **Architecture:** Modular Monolith + single-agent **LangGraph** workflow (no multi-agent orchestration)
 
 ## Reproduced Bypass & Root Cause
@@ -54,6 +53,16 @@ Reproduced bypass prior to fix:
 - **Ruff format & lint:** `122 files already formatted`, `All checks passed!`
 - **SQLite Alembic round-trip (`0001`–`0005`):** passed
 - **Full SQLite Pytest suite:** `109 passed, 6 skipped (PG-only), 0 failed` in `31.40s` (**88% total coverage**; `evidence.py` 93%, `evaluation.py` 98%, `generator.py` 100%, `safety.py` 100%)
+
+### GitHub Actions CI (`676ef769c7897b6632b5c9ffbe705239a73ca5be`)
+Run: [`52306289362`](https://github.com/aradkj/AI-Customer-Support/actions/runs/52306289362) — **completed / success** (full PostgreSQL suite passed under `app_runtime` `NOSUPERUSER NOBYPASSRLS`)
+
+| Job | Job ID | Status | Conclusion |
+| --- | --- | --- | --- |
+| Backend (Lint, Migrations, Tests) | `161765351866` | completed | success |
+| PostgreSQL Migrations & RLS Integration Tests | `161765351527` | completed | success |
+| Frontend (Typecheck & Build) | `161765351994` | completed | success |
+| Validate Docker Compose | `161765351987` | completed | success |
 
 ### 52-Case Deterministic Benchmark Results
 | Metric | Result |
