@@ -29,10 +29,10 @@ jobs:
           pip install ".[dev]"
 
       - name: Run Ruff lint
-        run: ruff check app tests alembic/env.py alembic/versions/0002_phase1_core_tenant_auth.py alembic/versions/0003_phase2_documents_knowledge_rag.py alembic/versions/0004_phase3_providers_routing_usage.py alembic/versions/0005_phase4_conversations_agent.py alembic/versions/0006_phase5_ticketing_handoff.py alembic/versions/0007_phase5_1_ticket_counters.py alembic/versions/0008_phase6_integrations_events.py alembic/versions/0009_phase6_1_webhook_retries.py alembic/versions/0010_phase6_2_durable_outbox.py alembic/versions/0011_phase6_2_1_worker_discovery.py
+        run: ruff check app tests alembic/env.py alembic/versions/0002_phase1_core_tenant_auth.py alembic/versions/0003_phase2_documents_knowledge_rag.py alembic/versions/0004_phase3_providers_routing_usage.py alembic/versions/0005_phase4_conversations_agent.py alembic/versions/0006_phase5_ticketing_handoff.py alembic/versions/0007_phase5_1_ticket_counters.py alembic/versions/0008_phase6_integrations_events.py alembic/versions/0009_phase6_1_webhook_retries.py alembic/versions/0010_phase6_2_durable_outbox.py alembic/versions/0011_phase6_2_1_worker_discovery.py alembic/versions/0012_phase6_2_2_fair_scheduler.py
 
       - name: Check formatting
-        run: ruff format --check app tests alembic/env.py alembic/versions/0002_phase1_core_tenant_auth.py alembic/versions/0003_phase2_documents_knowledge_rag.py alembic/versions/0004_phase3_providers_routing_usage.py alembic/versions/0005_phase4_conversations_agent.py alembic/versions/0006_phase5_ticketing_handoff.py alembic/versions/0007_phase5_1_ticket_counters.py alembic/versions/0008_phase6_integrations_events.py alembic/versions/0009_phase6_1_webhook_retries.py alembic/versions/0010_phase6_2_durable_outbox.py alembic/versions/0011_phase6_2_1_worker_discovery.py
+        run: ruff format --check app tests alembic/env.py alembic/versions/0002_phase1_core_tenant_auth.py alembic/versions/0003_phase2_documents_knowledge_rag.py alembic/versions/0004_phase3_providers_routing_usage.py alembic/versions/0005_phase4_conversations_agent.py alembic/versions/0006_phase5_ticketing_handoff.py alembic/versions/0007_phase5_1_ticket_counters.py alembic/versions/0008_phase6_integrations_events.py alembic/versions/0009_phase6_1_webhook_retries.py alembic/versions/0010_phase6_2_durable_outbox.py alembic/versions/0011_phase6_2_1_worker_discovery.py alembic/versions/0012_phase6_2_2_fair_scheduler.py
 
       - name: Verify Alembic migrations (SQLite)
         env:
@@ -98,7 +98,7 @@ jobs:
           alembic downgrade base
           alembic upgrade head
 
-      - name: Create non-superuser app and webhook_worker roles for strict RLS verification
+      - name: Create non-superuser app, discovery owner, and webhook_worker roles for strict RLS verification
         run: |
           python -c "
           import psycopg
@@ -109,11 +109,19 @@ jobs:
               conn.execute(\"GRANT USAGE ON SCHEMA public TO app_runtime\")
               conn.execute(\"GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO app_runtime\")
               conn.execute(\"GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO app_runtime\")
+              conn.execute(\"REVOKE ALL ON TABLE public.webhook_scheduler_state FROM app_runtime\")
+              conn.execute(\"DO \$\$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'webhook_discovery_owner') THEN CREATE ROLE webhook_discovery_owner NOLOGIN NOSUPERUSER BYPASSRLS NOCREATEDB NOCREATEROLE; END IF; END \$\$\")
+              conn.execute(\"GRANT USAGE ON SCHEMA public TO webhook_discovery_owner\")
+              conn.execute(\"GRANT SELECT (organization_id, status, terminal_failure, attempts, max_attempts, next_retry_at, lease_expires_at) ON TABLE public.webhook_deliveries TO webhook_discovery_owner\")
+              conn.execute(\"GRANT SELECT, UPDATE ON TABLE public.webhook_scheduler_state TO webhook_discovery_owner\")
+              conn.execute(\"ALTER FUNCTION public.webhook_worker_discover_due_orgs(timestamptz, integer) OWNER TO webhook_discovery_owner\")
+              conn.execute(\"REVOKE ALL ON FUNCTION public.webhook_worker_discover_due_orgs(timestamptz, integer) FROM PUBLIC\")
               conn.execute(\"CREATE ROLE webhook_worker LOGIN PASSWORD 'webhook_worker' NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE\")
               conn.execute(\"GRANT USAGE ON SCHEMA public TO webhook_worker\")
               conn.execute(\"GRANT SELECT, UPDATE ON TABLE public.webhook_deliveries TO webhook_worker\")
               conn.execute(\"GRANT SELECT, UPDATE ON TABLE public.integration_instances TO webhook_worker\")
               conn.execute(\"GRANT INSERT ON TABLE public.audit_events TO webhook_worker\")
+              conn.execute(\"REVOKE ALL ON TABLE public.webhook_scheduler_state FROM webhook_worker\")
               conn.execute(\"GRANT EXECUTE ON FUNCTION public.webhook_worker_discover_due_orgs(timestamptz, integer) TO webhook_worker\")
           "
 

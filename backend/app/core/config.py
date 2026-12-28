@@ -127,13 +127,34 @@ class Settings(BaseSettings):
     def is_production(self) -> bool:
         return self.app_env == "production"
 
+    @staticmethod
+    def _validate_production_key_material(key: str, *, label: str) -> None:
+        """Enforce production strength rules without ever echoing key material."""
+        cleaned = key.strip()
+        if not cleaned or len(cleaned) < 32:
+            raise ValueError(
+                f"{label} must be set to a dedicated secret (>= 32 characters) in production."
+            )
+        lower = cleaned.lower()
+        forbidden_markers = (
+            "dev-only-",
+            "change-me",
+            "placeholder",
+            "dev-only-webhook-encryption-key",
+        )
+        if any(marker in lower for marker in forbidden_markers):
+            raise ValueError(f"{label} must not use a development/placeholder value in production.")
+        if len(set(cleaned)) < 8:
+            raise ValueError(f"{label} has insufficient character entropy for production.")
+
     def validate_webhook_encryption_config(self) -> None:
-        """Validate encryption key ID, key ring uniqueness, and production key strength."""
+        """Validate encryption key ID, key ring uniqueness, and strength of ALL keys."""
         key_id_re = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$")
         if not key_id_re.match(self.webhook_encryption_key_id):
             raise ValueError("WEBHOOK_ENCRYPTION_KEY_ID format is invalid.")
 
         seen_ids: set[str] = {self.webhook_encryption_key_id}
+        previous_entries: list[tuple[str, str]] = []
         for item in self.webhook_encryption_previous_keys.split(","):
             cleaned = item.strip()
             if not cleaned:
@@ -152,29 +173,15 @@ class Settings(BaseSettings):
                     f"Duplicate key_id '{kid}' in webhook encryption key ring configuration."
                 )
             seen_ids.add(kid)
+            previous_entries.append((kid, secret))
 
         if self.is_production:
-            key = self.webhook_encryption_key.strip()
-            if not key or len(key) < 32:
-                raise ValueError(
-                    "WEBHOOK_ENCRYPTION_KEY must be set to a dedicated secret "
-                    "(>= 32 characters) in production."
-                )
-            lower = key.lower()
-            forbidden_markers = (
-                "dev-only-",
-                "change-me",
-                "placeholder",
-                "dev-only-webhook-encryption-key",
+            self._validate_production_key_material(
+                self.webhook_encryption_key, label="WEBHOOK_ENCRYPTION_KEY"
             )
-            if any(marker in lower for marker in forbidden_markers):
-                raise ValueError(
-                    "WEBHOOK_ENCRYPTION_KEY must not use a development/placeholder value "
-                    "in production."
-                )
-            if len(set(key)) < 8:
-                raise ValueError(
-                    "WEBHOOK_ENCRYPTION_KEY has insufficient character entropy for production."
+            for kid, secret in previous_entries:
+                self._validate_production_key_material(
+                    secret, label=f"WEBHOOK_ENCRYPTION_PREVIOUS_KEYS[{kid}]"
                 )
 
     def validate_production_safety(self) -> None:

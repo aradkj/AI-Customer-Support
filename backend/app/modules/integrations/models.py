@@ -138,6 +138,18 @@ class WebhookDelivery(Base):
     )
 
 
+class WebhookSchedulerState(Base):
+    """Durable singleton round-robin cursor for fair multi-tenant webhook discovery."""
+
+    __tablename__ = "webhook_scheduler_state"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default="default")
+    last_org_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=_utc_now, onupdate=_utc_now
+    )
+
+
 class WebhookReplayNonce(Base):
     """Inbound webhook replay-protection ledger."""
 

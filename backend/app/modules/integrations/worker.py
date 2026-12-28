@@ -131,18 +131,24 @@ class WebhookDeliveryWorker:
         self.metrics = WorkerMetrics()
 
     def _discover_due_orgs(self, session: Session, *, now: datetime, limit: int = 100) -> list[str]:
-        """Discover organization IDs with eligible deliveries or expired leases."""
+        """Discover organization IDs fairly via durable round-robin cursor with wraparound."""
+        clamped_limit = max(1, min(int(limit), 500))
         if session.bind is not None and session.bind.dialect.name == "postgresql":
             rows = session.execute(
                 text(
                     "SELECT organization_id "
                     "FROM public.webhook_worker_discover_due_orgs(:p_now, :p_limit)"
                 ),
-                {"p_now": now, "p_limit": limit},
+                {"p_now": now, "p_limit": clamped_limit},
             ).all()
             return [str(r[0]) for r in rows]
 
-        # SQLite dev/test fallback (no SECURITY DEFINER or RLS in SQLite).
+        # SQLite dev/test round-robin cursor fallback backed by webhook_scheduler_state.
+        cursor_row = session.execute(
+            text("SELECT last_org_id FROM webhook_scheduler_state WHERE id = 'default'")
+        ).first()
+        cursor: str | None = str(cursor_row[0]) if cursor_row and cursor_row[0] else None
+
         due_filter = or_(
             and_(
                 WebhookDelivery.status.in_(("pending", "failed")),
@@ -159,18 +165,56 @@ class WebhookDeliveryWorker:
                 WebhookDelivery.lease_expires_at < now,
             ),
         )
-        rows = (
-            session.execute(
+        first_filter = (
+            and_(due_filter, WebhookDelivery.organization_id > cursor)
+            if cursor is not None
+            else due_filter
+        )
+        results = [
+            str(x)
+            for x in session.execute(
                 select(WebhookDelivery.organization_id)
-                .where(due_filter)
+                .where(first_filter)
                 .distinct()
                 .order_by(WebhookDelivery.organization_id.asc())
-                .limit(limit)
+                .limit(clamped_limit)
             )
             .scalars()
             .all()
-        )
-        return [str(r) for r in rows]
+        ]
+        if len(results) < clamped_limit and cursor is not None:
+            wrap = [
+                str(x)
+                for x in session.execute(
+                    select(WebhookDelivery.organization_id)
+                    .where(and_(due_filter, WebhookDelivery.organization_id <= cursor))
+                    .distinct()
+                    .order_by(WebhookDelivery.organization_id.asc())
+                    .limit(clamped_limit - len(results))
+                )
+                .scalars()
+                .all()
+            ]
+            results.extend(wrap)
+
+        new_cursor = results[-1] if results else None
+        if cursor_row is None:
+            session.execute(
+                text(
+                    "INSERT INTO webhook_scheduler_state (id, last_org_id, updated_at) "
+                    "VALUES ('default', :c, :u)"
+                ),
+                {"c": new_cursor, "u": now},
+            )
+        else:
+            session.execute(
+                text(
+                    "UPDATE webhook_scheduler_state SET last_org_id = :c, updated_at = :u "
+                    "WHERE id = 'default'"
+                ),
+                {"c": new_cursor, "u": now},
+            )
+        return results
 
     def _recover_expired_leases(self, session: Session, *, now: datetime) -> int:
         res = session.execute(
