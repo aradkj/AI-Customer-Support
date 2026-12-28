@@ -10,7 +10,7 @@ class CreateIntegrationRequest(BaseModel):
     provider_type: Literal["webhook", "reference_echo"]
     name: str = Field(min_length=2, max_length=120)
     endpoint_url: str | None = Field(default=None, max_length=500)
-    signing_secret: str | None = Field(default=None, min_length=8, max_length=256)
+    signing_secret: str | None = Field(default=None, min_length=32, max_length=256)
     subscribed_events: list[str] = Field(default_factory=list)
     config: dict[str, Any] = Field(default_factory=dict)
 
@@ -19,9 +19,13 @@ class UpdateIntegrationRequest(BaseModel):
     name: str | None = Field(default=None, min_length=2, max_length=120)
     status: Literal["active", "disabled"] | None = None
     endpoint_url: str | None = Field(default=None, max_length=500)
-    signing_secret: str | None = Field(default=None, min_length=8, max_length=256)
+    signing_secret: str | None = Field(default=None, min_length=32, max_length=256)
     subscribed_events: list[str] | None = None
     config: dict[str, Any] | None = None
+
+
+class RotateSecretRequest(BaseModel):
+    signing_secret: str | None = Field(default=None, min_length=32, max_length=256)
 
 
 class IntegrationResponse(BaseModel):
@@ -52,8 +56,11 @@ class WebhookDeliveryResponse(BaseModel):
     idempotency_key: str
     status: str
     attempts: int
+    max_attempts: int
     http_status: int | None
     last_error: str | None
+    next_retry_at: datetime | None
+    delivered_at: datetime | None
     created_at: datetime
 
 

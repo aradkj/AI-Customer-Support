@@ -52,14 +52,14 @@ def test_analytics_overview_and_tenant_scoped_sse_stream(client: TestClient) -> 
         is_internal_only=False,
     )
     sse_a = client.get(
-        f"/api/v1/organizations/{org_a_id}/events/stream",
+        f"/api/v1/organizations/{org_a_id}/events/stream?once=true",
         headers=auth_headers(tok_a),
     )
     assert sse_a.status_code == 200
     assert "SUP-SECRET-A" in sse_a.text
 
     sse_b = client.get(
-        f"/api/v1/organizations/{org_b_id}/events/stream",
+        f"/api/v1/organizations/{org_b_id}/events/stream?once=true",
         headers=auth_headers(tok_b),
     )
     assert sse_b.status_code == 200

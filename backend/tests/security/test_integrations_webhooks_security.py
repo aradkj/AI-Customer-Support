@@ -59,8 +59,8 @@ def test_integration_lifecycle_secret_masking_and_inbound_replay_protection(
     org_b = create_org(client, token=tok_b, name="Int Org B", slug="int-org-b")
     org_b_id = str(org_b["id"])
 
-    # Create reference echo adapter with write-only secret
-    secret = "my-webhook-signing-secret-1234"
+    # Create reference echo adapter with write-only secret (>= 32 chars)
+    secret = "my-strong-webhook-signing-secret-0123456789-1234"
     created = client.post(
         f"/api/v1/organizations/{org_a_id}/integrations",
         headers=auth_headers(tok_a),

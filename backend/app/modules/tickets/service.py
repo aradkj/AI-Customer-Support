@@ -24,6 +24,7 @@ from app.core.types import (
 from app.modules.agent.models import ConversationMessage
 from app.modules.audit.service import AuditService
 from app.modules.auth.models import User
+from app.modules.events.bus import org_event_bus
 from app.modules.organizations.models import OrganizationMembership
 from app.modules.organizations.permissions import Permission, has_permission
 from app.modules.tickets.models import (
@@ -404,6 +405,17 @@ class TicketService:
         )
         session.flush()
         session.commit()
+        org_event_bus.publish(
+            organization_id=organization_id,
+            event_type="ticket.created",
+            payload={
+                "ticket_id": ticket.id,
+                "ticket_number": ticket.ticket_number,
+                "status": ticket.status,
+                "priority": ticket.priority,
+            },
+            is_internal_only=False,
+        )
         return ticket
 
     def create_or_get_handoff_ticket(
@@ -1063,6 +1075,12 @@ class TicketService:
         )
         session.flush()
         session.commit()
+        org_event_bus.publish(
+            organization_id=organization_id,
+            event_type=action,
+            payload={"ticket_id": ticket.id, "message_type": message_type.value},
+            is_internal_only=is_internal,
+        )
         return msg
 
     def assert_customer_owns_ticket(self, ticket: Ticket, user: User) -> None:

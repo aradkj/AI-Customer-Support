@@ -1,15 +1,18 @@
-"""REST APIs for organization-scoped integrations, webhook deliveries & inbound verification."""
+"""REST APIs for integrations, secret rotation, retries & bounded inbound webhook verification."""
 
 from fastapi import APIRouter, Depends, Header, Query, Request, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.config import get_settings
 from app.core.database import get_db
+from app.core.errors import AppError
 from app.modules.integrations.models import IntegrationInstance, WebhookDelivery
 from app.modules.integrations.schemas import (
     CreateIntegrationRequest,
     InboundWebhookResult,
     IntegrationResponse,
+    RotateSecretRequest,
     TriggerTestEventRequest,
     UpdateIntegrationRequest,
     WebhookDeliveryResponse,
@@ -109,6 +112,29 @@ def update_integration(
     return IntegrationResponse.model_validate(inst, from_attributes=True)
 
 
+@router.post(
+    "/{integration_id}/rotate-secret",
+    summary="Rotate webhook signing secret (returns plaintext secret once)",
+)
+def rotate_integration_secret(
+    integration_id: str,
+    payload: RotateSecretRequest,
+    ctx: OrgAccessContext = Depends(require_org_permission(Permission.INTEGRATION_MANAGE)),
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    inst, new_secret = IntegrationService().rotate_secret(
+        db,
+        organization_id=ctx.organization.id,
+        integration_id=integration_id,
+        actor=ctx.user,
+        new_secret=payload.signing_secret,
+    )
+    return {
+        "integration": IntegrationResponse.model_validate(inst, from_attributes=True),
+        "signing_secret": new_secret,
+    }
+
+
 @router.delete(
     "/{integration_id}",
     status_code=status.HTTP_204_NO_CONTENT,
@@ -174,6 +200,26 @@ def list_deliveries(
 
 
 @router.post(
+    "/{integration_id}/deliveries/{delivery_id}/retry",
+    response_model=WebhookDeliveryResponse,
+    summary="Atomically retry a failed webhook delivery",
+)
+def retry_delivery(
+    integration_id: str,
+    delivery_id: str,
+    ctx: OrgAccessContext = Depends(require_org_permission(Permission.INTEGRATION_MANAGE)),
+    db: Session = Depends(get_db),
+) -> WebhookDeliveryResponse:
+    delivery = IntegrationService().retry_delivery(
+        db,
+        organization_id=ctx.organization.id,
+        integration_id=integration_id,
+        delivery_id=delivery_id,
+    )
+    return WebhookDeliveryResponse.model_validate(delivery, from_attributes=True)
+
+
+@router.post(
     "/{integration_id}/test-event",
     response_model=WebhookDeliveryResponse,
     summary="Dispatch a bounded test event through an integration",
@@ -198,7 +244,7 @@ def trigger_test_event(
 @router.post(
     "/{integration_id}/inbound",
     response_model=InboundWebhookResult,
-    summary="Receive HMAC-signed, replay-protected inbound webhook event",
+    summary="Receive bounded, HMAC-signed, replay-protected inbound webhook event",
 )
 async def receive_inbound_webhook(
     org_id: str,
@@ -210,7 +256,20 @@ async def receive_inbound_webhook(
     x_webhook_nonce: str = Header(default=""),
     db: Session = Depends(get_db),
 ) -> InboundWebhookResult:
-    body = await request.body()
+    max_bytes = get_settings().webhook_max_body_bytes
+    chunks: list[bytes] = []
+    total = 0
+    async for chunk in request.stream():
+        total += len(chunk)
+        if total > max_bytes:
+            raise AppError(
+                f"Webhook payload exceeds maximum size of {max_bytes} bytes.",
+                code="webhook_payload_too_large",
+                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            )
+        chunks.append(chunk)
+    body = b"".join(chunks)
+
     result = IntegrationService().verify_and_record_inbound(
         db,
         organization_id=org_id,

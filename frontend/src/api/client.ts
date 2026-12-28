@@ -265,6 +265,30 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+  updateIntegration: (
+    orgId: string,
+    integrationId: string,
+    payload: { name?: string; status?: "active" | "disabled"; endpoint_url?: string },
+  ) =>
+    requestJson<IntegrationInstance>(
+      `/api/v1/organizations/${orgId}/integrations/${integrationId}`,
+      { method: "PATCH", body: JSON.stringify(payload) },
+    ),
+  rotateIntegrationSecret: (orgId: string, integrationId: string) =>
+    requestJson<{ integration: IntegrationInstance; signing_secret: string }>(
+      `/api/v1/organizations/${orgId}/integrations/${integrationId}/rotate-secret`,
+      { method: "POST", body: JSON.stringify({}) },
+    ),
+  triggerTestEvent: (orgId: string, integrationId: string, eventType = "integration.test") =>
+    requestJson<WebhookDelivery>(
+      `/api/v1/organizations/${orgId}/integrations/${integrationId}/test-event`,
+      { method: "POST", body: JSON.stringify({ event_type: eventType }) },
+    ),
+  retryDelivery: (orgId: string, integrationId: string, deliveryId: string) =>
+    requestJson<WebhookDelivery>(
+      `/api/v1/organizations/${orgId}/integrations/${integrationId}/deliveries/${deliveryId}/retry`,
+      { method: "POST" },
+    ),
   deleteIntegration: (orgId: string, integrationId: string) =>
     requestJson<void>(`/api/v1/organizations/${orgId}/integrations/${integrationId}`, {
       method: "DELETE",

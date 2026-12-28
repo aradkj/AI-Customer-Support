@@ -88,6 +88,12 @@ class Settings(BaseSettings):
     agent_max_excerpt_chars: int = Field(default=1200, ge=200, le=4000)
     agent_max_graph_steps: int = Field(default=20, ge=5, le=50)
 
+    # Integrations & Webhooks (Phase 6.1)
+    webhook_max_body_bytes: int = Field(default=262144, ge=1024, le=10485760)
+    webhook_max_attempts: int = Field(default=3, ge=1, le=10)
+    webhook_nonce_ttl_seconds: int = Field(default=86400, ge=300, le=604800)
+    webhook_encryption_key: str = ""
+
     @field_validator("log_level")
     @classmethod
     def normalize_log_level(cls, value: str) -> str:

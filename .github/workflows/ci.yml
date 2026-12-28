@@ -29,10 +29,10 @@ jobs:
           pip install ".[dev]"
 
       - name: Run Ruff lint
-        run: ruff check app tests alembic/env.py alembic/versions/0002_phase1_core_tenant_auth.py alembic/versions/0003_phase2_documents_knowledge_rag.py alembic/versions/0004_phase3_providers_routing_usage.py alembic/versions/0005_phase4_conversations_agent.py alembic/versions/0006_phase5_ticketing_handoff.py alembic/versions/0007_phase5_1_ticket_counters.py alembic/versions/0008_phase6_integrations_events.py
+        run: ruff check app tests alembic/env.py alembic/versions/0002_phase1_core_tenant_auth.py alembic/versions/0003_phase2_documents_knowledge_rag.py alembic/versions/0004_phase3_providers_routing_usage.py alembic/versions/0005_phase4_conversations_agent.py alembic/versions/0006_phase5_ticketing_handoff.py alembic/versions/0007_phase5_1_ticket_counters.py alembic/versions/0008_phase6_integrations_events.py alembic/versions/0009_phase6_1_webhook_retries.py
 
       - name: Check formatting
-        run: ruff format --check app tests alembic/env.py alembic/versions/0002_phase1_core_tenant_auth.py alembic/versions/0003_phase2_documents_knowledge_rag.py alembic/versions/0004_phase3_providers_routing_usage.py alembic/versions/0005_phase4_conversations_agent.py alembic/versions/0006_phase5_ticketing_handoff.py alembic/versions/0007_phase5_1_ticket_counters.py alembic/versions/0008_phase6_integrations_events.py
+        run: ruff format --check app tests alembic/env.py alembic/versions/0002_phase1_core_tenant_auth.py alembic/versions/0003_phase2_documents_knowledge_rag.py alembic/versions/0004_phase3_providers_routing_usage.py alembic/versions/0005_phase4_conversations_agent.py alembic/versions/0006_phase5_ticketing_handoff.py alembic/versions/0007_phase5_1_ticket_counters.py alembic/versions/0008_phase6_integrations_events.py alembic/versions/0009_phase6_1_webhook_retries.py
 
       - name: Verify Alembic migrations (SQLite)
         env:
@@ -157,3 +157,60 @@ jobs:
       - uses: actions/checkout@v4
       - name: Validate compose configuration
         run: docker compose config -q
+
+  e2e-playwright:
+    name: Browser E2E (Playwright)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/pyproject.toml
+
+      - name: Install backend dependencies
+        working-directory: backend
+        run: |
+          python -m pip install --upgrade pip
+          pip install ".[dev]"
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package.json
+
+      - name: Install frontend dependencies & Playwright Chromium
+        working-directory: frontend
+        run: |
+          npm ci
+          npm install --no-save @playwright/test
+          npx playwright install --with-deps chromium
+
+      - name: Run Playwright E2E against real backend and frontend
+        env:
+          DATABASE_URL: sqlite:///./e2e_ci.db
+          EMBEDDING_PROVIDER: unconfigured
+          SECRET_KEY: e2e-test-secret-key-at-least-32-bytes-long
+        run: |
+          cd backend
+          alembic upgrade head
+          uvicorn app.main:app --host 127.0.0.1 --port 8000 &
+          BACK_PID=$!
+          cd ../frontend
+          VITE_API_BASE_URL=http://127.0.0.1:8000 npm run dev -- --host 127.0.0.1 --port 5173 &
+          FRONT_PID=$!
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:8000/api/v1/health && curl -sf http://127.0.0.1:5173; then
+              break
+            fi
+            sleep 1
+          done
+          npx playwright test
+          STATUS=$?
+          kill $BACK_PID $FRONT_PID || true
+          exit $STATUS
