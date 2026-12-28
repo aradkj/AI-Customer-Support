@@ -83,11 +83,11 @@ test("end-to-end auth, org isolation, ticketing, internal notes, integrations & 
   await page.getByRole("button", { name: "Integrations" }).click();
   await page.getByLabel("Name").fill("E2E Echo");
   await page.getByRole("button", { name: "+ Create Integration" }).click();
-  await expect(page.getByText("E2E Echo")).toBeVisible();
+  await expect(page.getByRole("cell", { name: "E2E Echo" })).toBeVisible();
   await page.getByRole("button", { name: "Test Event" }).click();
-  await expect(page.getByText("delivered")).toBeVisible();
+  await expect(page.getByText("delivered", { exact: true }).first()).toBeVisible();
   await page.getByRole("button", { name: "Disable" }).click();
-  await expect(page.getByText("disabled")).toBeVisible();
+  await expect(page.getByText("disabled", { exact: true }).first()).toBeVisible();
 
   // F. Persian RTL verification
   await page.getByRole("button", { name: /فارسی/ }).click();

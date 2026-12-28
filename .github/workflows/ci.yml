@@ -196,21 +196,28 @@ jobs:
           DATABASE_URL: sqlite:///./e2e_ci.db
           EMBEDDING_PROVIDER: unconfigured
           SECRET_KEY: e2e-test-secret-key-at-least-32-bytes-long
+          ALLOWED_ORIGINS: http://127.0.0.1:5173,http://localhost:5173
         run: |
+          set +e
           cd backend
-          alembic upgrade head
-          uvicorn app.main:app --host 127.0.0.1 --port 8000 &
+          alembic upgrade head > ../e2e_migrate.log 2>&1
+          uvicorn app.main:app --host 127.0.0.1 --port 8000 > ../e2e_backend.log 2>&1 &
           BACK_PID=$!
           cd ../frontend
-          VITE_API_BASE_URL=http://127.0.0.1:8000 npm run dev -- --host 127.0.0.1 --port 5173 &
+          VITE_API_BASE_URL=http://127.0.0.1:8000 npm run dev -- --host 127.0.0.1 --port 5173 > ../e2e_frontend.log 2>&1 &
           FRONT_PID=$!
           for i in $(seq 1 30); do
-            if curl -sf http://127.0.0.1:8000/api/v1/health && curl -sf http://127.0.0.1:5173; then
+            if curl -sf http://127.0.0.1:8000/api/v1/health > /dev/null && curl -sf http://127.0.0.1:5173 > /dev/null; then
               break
             fi
             sleep 1
           done
-          npx playwright test
+          npx playwright test > ../e2e_pw.log 2>&1
           STATUS=$?
+          cat ../e2e_pw.log
+          if [ $STATUS -ne 0 ]; then
+            summary=$(tail -n 30 ../e2e_pw.log | sed ':a;N;$!ba;s/\n/%0A/g')
+            echo "::error title=Playwright E2E Failure::${summary}"
+          fi
           kill $BACK_PID $FRONT_PID || true
           exit $STATUS
