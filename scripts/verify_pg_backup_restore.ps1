@@ -1,18 +1,22 @@
 ﻿<#
 .SYNOPSIS
-    Secure PostgreSQL custom-format backup & isolated restore verification drill (Phase 7.2.3).
+    Secure PostgreSQL custom-format backup & isolated restore verification drill (Phase 7.2.4).
 .DESCRIPTION
-    Requires pg_dump, pg_restore, and psql on PATH.
+    Requires pg_dump, pg_restore, and psql on PATH (matching PostgreSQL server major version).
     Uses standard libpq environment variables (PGHOST, PGPORT, PGUSER, PGDATABASE,
     PGPASSWORD or PGPASSFILE) — NEVER passes passwords on the command line or logs them.
 
-    Verifies:
-    - Exact Alembic revision equality (including drift guard before & after pg_dump).
-    - Required extensions (from canonical docs/OPERATIONS/expected_rls_catalog.json).
+    Verifies against the canonical migration-derived manifest docs/OPERATIONS/expected_rls_catalog.json:
+    - Exact Alembic revision equality (with pre-/post-pg_dump drift guard).
+    - Required extensions (vector).
     - All 25 tenant-owned tables exist with ENABLE + FORCE ROW LEVEL SECURITY.
-    - Every tenant-owned table has at least one policy whose normalized USING (or WITH CHECK)
-      expression enforces organization scoping via current_setting('app.current_org_id', ...),
-      AND rejects unrelated permissive USING (true) policies.
+    - Required columns, primary keys, and required indexes exist on every tenant-owned table.
+    - EXACT policy contract per table from pg_policies:
+      * policy count matches expected (rejects missing AND extra/unexpected policies)
+      * policyname, permissive mode, command, and roles match exactly
+      * normalized USING and WITH CHECK expressions match exact migration-derived semantics
+        (rejects USING (true), USING ((true)), USING (true OR ...), WITH CHECK (true OR ...),
+         altered tenant predicates, missing WITH CHECK, wrong role/command, restrictive swaps)
     - Representative row-count comparison between source and restored DB (strict when -StrictRowCounts).
     - Source database is NEVER dropped; existing verification DBs are NEVER overwritten;
       only a database created by the current invocation is dropped in finally.
@@ -39,6 +43,20 @@ function Invoke-PsqlScalar {
     return (($out -join "`n")).Trim()
 }
 
+function Normalize-PgExpr {
+    param([string]$Expr)
+    if (-not $Expr) { return "" }
+    $s = $Expr.ToLowerInvariant()
+    # Strip PostgreSQL type casts that vary across formatting/dump versions.
+    $s = $s -replace '::character varying', ''
+    $s = $s -replace '::varchar', ''
+    $s = $s -replace '::text', ''
+    # Remove all whitespace and parentheses to compare canonical predicate structure.
+    $s = $s -replace '\s+', ''
+    $s = $s -replace '[\(\)]', ''
+    return $s
+}
+
 # Strict safe identifier validation (prevents SQL injection & protects production DB names).
 if ($VerifyDbName -notmatch '^support_platform_restore_verify([a-z0-9_]{0,24})$') {
     throw "VerifyDbName must match '^support_platform_restore_verify([a-z0-9_]{0,24})$'."
@@ -58,19 +76,19 @@ if (-not (Test-Path $CatalogManifest)) {
     throw "Catalog manifest not found: $CatalogManifest"
 }
 $manifest = Get-Content -Raw -Path $CatalogManifest | ConvertFrom-Json
-$tenantTables = @($manifest.tenant_tables)
+$tableSpecs = @($manifest.table_specs)
 $requiredExtensions = @($manifest.required_extensions)
 $rowCountTables = @($manifest.row_count_tables)
-$requiredPolicyToken = [string]$manifest.required_policy_token
 
-if ($tenantTables.Count -lt 1) {
-    throw "Catalog manifest contains zero tenant_tables."
+if ($tableSpecs.Count -lt 1) {
+    throw "Catalog manifest contains zero table_specs."
 }
 
 New-Item -ItemType Directory -Force -Path $BackupDir | Out-Null
 $timestamp = (Get-Date).ToUniversalTime().ToString("yyyyMMddTHHmmssfffZ")
 $dumpFile = if ($BackupFileToRestore) { $BackupFileToRestore } else { Join-Path $BackupDir "support-platform-$timestamp-$PID.dump" }
 $createdVerifyDb = $false
+$cleanupFailed = $false
 
 Write-Host "1. Capturing source Alembic revision"
 $srcRev = Invoke-PsqlScalar -DbName $env:PGDATABASE -Sql "SELECT version_num FROM public.alembic_version LIMIT 1"
@@ -130,80 +148,106 @@ try {
         throw "Restored Alembic revision mismatch: source='$srcRev' restored='$dstRev'"
     }
 
-    Write-Host "8. Asserting required extensions, ENABLE+FORCE RLS, and tenant-scoping policies across $($tenantTables.Count) tables"
-    $tableArraySql = ($tenantTables | ForEach-Object { "'public.$_'" }) -join ",`n        "
-    $extArraySql = ($requiredExtensions | ForEach-Object { "'$_'" }) -join ", "
-    $escapedToken = $requiredPolicyToken.Replace("'", "''")
-    $assertSql = @"
-DO `$`$
-DECLARE
-    v_ext text;
-    v_tbl text;
-    v_bare text;
-    v_rls boolean;
-    v_force boolean;
-    v_pol_count integer;
-    v_scoped_count integer;
-    v_open_count integer;
-BEGIN
-    FOREACH v_ext IN ARRAY ARRAY[$extArraySql] LOOP
-        IF NOT EXISTS (SELECT 1 FROM pg_extension WHERE extname = v_ext) THEN
-            RAISE EXCEPTION 'Required extension % missing after restore', v_ext;
-        END IF;
-    END LOOP;
+    Write-Host "8. Asserting required extensions"
+    foreach ($ext in $requiredExtensions) {
+        $hasExt = Invoke-PsqlScalar -DbName $VerifyDbName -Sql "SELECT COUNT(*) FROM pg_extension WHERE extname = '$ext'"
+        if ([int]$hasExt -ne 1) {
+            throw "Required extension '$ext' missing after restore."
+        }
+    }
 
-    FOREACH v_tbl IN ARRAY ARRAY[
-        $tableArraySql
-    ] LOOP
-        v_bare := split_part(v_tbl, '.', 2);
-        SELECT relrowsecurity, relforcerowsecurity INTO v_rls, v_force
-        FROM pg_class WHERE oid = to_regclass(v_tbl);
-        IF NOT FOUND THEN
-            RAISE EXCEPTION 'Tenant table % missing after restore', v_tbl;
-        END IF;
-        IF v_rls IS DISTINCT FROM true OR v_force IS DISTINCT FROM true THEN
-            RAISE EXCEPTION 'Table % missing ENABLE+FORCE RLS after restore', v_tbl;
-        END IF;
+    Write-Host "9. Verifying exact schema & RLS policy catalog across $($tableSpecs.Count) tenant-owned tables"
+    foreach ($spec in $tableSpecs) {
+        $schema = [string]$spec.schema
+        $tbl = [string]$spec.table
+        $fq = "$schema.$tbl"
 
-        SELECT COUNT(*) INTO v_pol_count
-        FROM pg_policies
-        WHERE schemaname = 'public' AND tablename = v_bare;
-        IF v_pol_count < 1 THEN
-            RAISE EXCEPTION 'Table % has zero RLS policies after restore', v_tbl;
-        END IF;
+        # 9a. Table exists + ENABLE + FORCE RLS
+        $rlsRow = Invoke-PsqlScalar -DbName $VerifyDbName -Sql "SELECT CASE WHEN c.relrowsecurity THEN 't' ELSE 'f' END || '|' || CASE WHEN c.relforcerowsecurity THEN 't' ELSE 'f' END FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = '$schema' AND c.relname = '$tbl'"
+        if (-not $rlsRow) {
+            throw "Tenant table $fq missing after restore."
+        }
+        $rlsParts = $rlsRow.Split('|')
+        if ($rlsParts[0] -ne 't' -or $rlsParts[1] -ne 't') {
+            throw "Table $fq missing ENABLE+FORCE RLS after restore (got $rlsRow)."
+        }
 
-        SELECT COUNT(*) INTO v_scoped_count
-        FROM pg_policies
-        WHERE schemaname = 'public'
-          AND tablename = v_bare
-          AND (
-              lower(regexp_replace(COALESCE(qual, ''), '\s+', '', 'g')) LIKE '%' || lower(regexp_replace('$escapedToken', '\s+', '', 'g')) || '%'
-              OR lower(regexp_replace(COALESCE(with_check, ''), '\s+', '', 'g')) LIKE '%' || lower(regexp_replace('$escapedToken', '\s+', '', 'g')) || '%'
-          );
-        IF v_scoped_count < 1 THEN
-            RAISE EXCEPTION 'Table % lacks tenant-scoping RLS policy referencing app.current_org_id', v_tbl;
-        END IF;
+        # 9b. Required columns exist
+        foreach ($col in @($spec.required_columns)) {
+            $hasCol = Invoke-PsqlScalar -DbName $VerifyDbName -Sql "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = '$schema' AND table_name = '$tbl' AND column_name = '$col'"
+            if ([int]$hasCol -ne 1) {
+                throw "Required column $fq.$col missing after restore."
+            }
+        }
 
-        SELECT COUNT(*) INTO v_open_count
-        FROM pg_policies
-        WHERE schemaname = 'public'
-          AND tablename = v_bare
-          AND permissive = 'PERMISSIVE'
-          AND (
-              lower(regexp_replace(COALESCE(qual, ''), '\s+', '', 'g')) IN ('true', '(true)')
-              OR lower(regexp_replace(COALESCE(with_check, ''), '\s+', '', 'g')) IN ('true', '(true)')
-          );
-        IF v_open_count > 0 THEN
-            RAISE EXCEPTION 'Table % contains unsafe permissive USING(true)/WITH CHECK(true) policy', v_tbl;
-        END IF;
-    END LOOP;
-    RAISE NOTICE 'OK: Restored DB matches revision=% with extensions, FORCE RLS & tenant-scoped policies on % tables.', '$srcRev', $($tenantTables.Count);
-END `$`$;
-"@
-    psql --dbname="$VerifyDbName" -v ON_ERROR_STOP=1 -c "$assertSql"
-    if ($LASTEXITCODE -ne 0) { throw "Post-restore catalog verification assertions failed." }
+        # 9c. Primary key columns exist
+        $expectedPk = (@($spec.primary_key_columns) | Sort-Object) -join ','
+        if ($expectedPk) {
+            $actualPkRaw = Invoke-PsqlScalar -DbName $VerifyDbName -Sql "SELECT COALESCE(string_agg(a.attname, ',' ORDER BY a.attname), '') FROM pg_index i JOIN pg_class c ON c.oid = i.indrelid JOIN pg_namespace n ON n.oid = c.relnamespace JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum = ANY(i.indkey) WHERE n.nspname = '$schema' AND c.relname = '$tbl' AND i.indisprimary"
+            if ($actualPkRaw -ne $expectedPk) {
+                throw "Primary key mismatch on $fq : expected='$expectedPk' actual='$actualPkRaw'."
+            }
+        }
 
-    Write-Host "9. Comparing representative row counts (note: exact equality requires quiet source writes)"
+        # 9d. Required indexes exist
+        foreach ($idx in @($spec.required_indexes)) {
+            $hasIdx = Invoke-PsqlScalar -DbName $VerifyDbName -Sql "SELECT COUNT(*) FROM pg_indexes WHERE schemaname = '$schema' AND tablename = '$tbl' AND indexname = '$idx'"
+            if ([int]$hasIdx -ne 1) {
+                throw "Required index '$idx' on $fq missing after restore."
+            }
+        }
+
+        # 9e. Exact RLS policy catalog (rejects missing, extra/unexpected, role/cmd/permissive drift, and bypass expressions)
+        $expectedPolicies = @($spec.policies)
+        $polJsonRaw = Invoke-PsqlScalar -DbName $VerifyDbName -Sql "SELECT COALESCE(json_agg(json_build_object('policyname', policyname, 'permissive', permissive, 'cmd', cmd, 'roles', roles, 'qual', qual, 'with_check', with_check) ORDER BY policyname), '[]'::json)::text FROM pg_policies WHERE schemaname = '$schema' AND tablename = '$tbl'"
+        $actualPolicies = @($polJsonRaw | ConvertFrom-Json)
+
+        if ($actualPolicies.Count -ne $expectedPolicies.Count) {
+            $names = (@($actualPolicies | ForEach-Object { $_.policyname }) -join ', ')
+            throw "Policy count mismatch on $fq : expected=$($expectedPolicies.Count) actual=$($actualPolicies.Count) ($names)."
+        }
+
+        foreach ($exp in $expectedPolicies) {
+            $act = $actualPolicies | Where-Object { $_.policyname -eq $exp.policyname } | Select-Object -First 1
+            if (-not $act) {
+                throw "Missing expected RLS policy '$($exp.policyname)' on $fq."
+            }
+            if ([string]$act.permissive -ne [string]$exp.permissive) {
+                throw "Policy '$($exp.policyname)' on $fq permissive mismatch: expected='$($exp.permissive)' actual='$($act.permissive)'."
+            }
+            if ([string]$act.cmd -ne [string]$exp.cmd) {
+                throw "Policy '$($exp.policyname)' on $fq cmd mismatch: expected='$($exp.cmd)' actual='$($act.cmd)'."
+            }
+            $expRoles = (@($exp.roles) | ForEach-Object { [string]$_ } | Sort-Object) -join ','
+            $actRoles = (@($act.roles) | ForEach-Object { [string]$_ } | Sort-Object) -join ','
+            if ($actRoles -ne $expRoles) {
+                throw "Policy '$($exp.policyname)' on $fq roles mismatch: expected='$expRoles' actual='$actRoles'."
+            }
+
+            if ($exp.using_required -and -not $act.qual) {
+                throw "Policy '$($exp.policyname)' on $fq missing required USING expression."
+            }
+            if ($exp.with_check_required -and -not $act.with_check) {
+                throw "Policy '$($exp.policyname)' on $fq missing required WITH CHECK expression."
+            }
+
+            $actUsing = Normalize-PgExpr ([string]$act.qual)
+            $expUsing = Normalize-PgExpr ([string]$exp.normalized_using)
+            $expUsingAlt = Normalize-PgExpr ([string]$exp.normalized_using_alt)
+            if ($actUsing -ne $expUsing -and $actUsing -ne $expUsingAlt) {
+                throw "Policy '$($exp.policyname)' on $fq USING expression drift: actual='$actUsing' expected='$expUsing'."
+            }
+
+            $actCheck = Normalize-PgExpr ([string]$act.with_check)
+            $expCheck = Normalize-PgExpr ([string]$exp.normalized_with_check)
+            $expCheckAlt = Normalize-PgExpr ([string]$exp.normalized_with_check_alt)
+            if ($actCheck -ne $expCheck -and $actCheck -ne $expCheckAlt) {
+                throw "Policy '$($exp.policyname)' on $fq WITH CHECK expression drift: actual='$actCheck' expected='$expCheck'."
+            }
+        }
+    }
+
+    Write-Host "10. Comparing representative row counts (exact equality requires quiet source writes)"
     foreach ($rtbl in $rowCountTables) {
         $dstCnt = [int64](Invoke-PsqlScalar -DbName $VerifyDbName -Sql "SELECT COUNT(*) FROM public.""$rtbl""")
         Write-Host ("   public.{0}: source={1} restored={2}" -f $rtbl, $srcCounts[$rtbl], $dstCnt)
@@ -212,14 +256,19 @@ END `$`$;
         }
     }
 
-    Write-Host "OK: PostgreSQL backup & isolated restore verification passed. Archive retained: $dumpFile"
+    Write-Host "OK: PostgreSQL backup & exact canonical RLS/schema verification passed ($($tableSpecs.Count) tables, revision=$srcRev). Archive retained: $dumpFile"
 }
 finally {
     if ($createdVerifyDb) {
-        Write-Host "10. Dropping isolated verification database created by this run: $VerifyDbName"
+        Write-Host "11. Dropping isolated verification database created by this run: $VerifyDbName"
         psql --dbname="postgres" -c "DROP DATABASE IF EXISTS ""$VerifyDbName"";" | Out-Null
         if ($LASTEXITCODE -ne 0) {
-            Write-Warning "Failed to drop verification database '$VerifyDbName'."
+            $cleanupFailed = $true
+            Write-Error "Failed to drop verification database '$VerifyDbName'." -ErrorAction Continue
         }
     }
+}
+
+if ($cleanupFailed) {
+    throw "Verification cleanup failed for '$VerifyDbName'."
 }

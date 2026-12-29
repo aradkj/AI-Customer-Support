@@ -278,18 +278,40 @@ jobs:
             exit 1
           fi
 
-          # 7. Negative: tampered unsafe permissive USING(true) policy detected on restored DB
-          psql -d postgres -v ON_ERROR_STOP=1 -c "CREATE DATABASE support_platform_tamper_src;"
-          pg_restore --no-owner --no-privileges --dbname=support_platform_tamper_src "$DUMP_FILE"
-          psql -d support_platform_tamper_src -v ON_ERROR_STOP=1 -c "CREATE POLICY unsafe_open_bypass ON public.organizations FOR SELECT USING (true);"
-          if PGDATABASE=support_platform_tamper_src pwsh -NoProfile -File ../scripts/verify_pg_backup_restore.ps1 \
-            -VerifyDbName support_platform_restore_verify_tamper \
-            -BackupDir /tmp/pg_backup_ci; then
-            echo "::error::Tampered USING(true) RLS policy unexpectedly passed verification"
-            exit 1
-          fi
-          psql -d postgres -v ON_ERROR_STOP=1 -c "DROP DATABASE support_platform_tamper_src;"
-          echo "VERIFIED: All PostgreSQL backup/restore positive & negative CI tests passed."
+          # 7. Negative PostgreSQL tampering drills (10 real catalog/policy bypass cases)
+          run_tamper_case() {
+            local case_name="$1"
+            local tamper_sql="$2"
+            local src_db="support_platform_tamper_${case_name}"
+            local verify_db="support_platform_restore_verify_${case_name}"
+            psql -d postgres -v ON_ERROR_STOP=1 -c "DROP DATABASE IF EXISTS \"${src_db}\";" > /dev/null
+            psql -d postgres -v ON_ERROR_STOP=1 -c "CREATE DATABASE \"${src_db}\";" > /dev/null
+            pg_restore --no-owner --no-privileges --dbname="${src_db}" "$DUMP_FILE" > /dev/null
+            psql -d "${src_db}" -v ON_ERROR_STOP=1 -c "${tamper_sql}" > /dev/null
+            if PGDATABASE="${src_db}" pwsh -NoProfile -File ../scripts/verify_pg_backup_restore.ps1 \
+              -VerifyDbName "${verify_db}" \
+              -BackupDir /tmp/pg_backup_ci > "/tmp/pg_backup_ci/tamper_${case_name}.log" 2>&1; then
+              echo "::error::Tamper case '${case_name}' unexpectedly PASSED verification!"
+              cat "/tmp/pg_backup_ci/tamper_${case_name}.log"
+              psql -d postgres -c "DROP DATABASE IF EXISTS \"${src_db}\";" > /dev/null || true
+              exit 1
+            fi
+            test "$(psql -d postgres -tAc "SELECT COUNT(*) FROM pg_database WHERE datname='${verify_db}'")" = "0"
+            psql -d postgres -v ON_ERROR_STOP=1 -c "DROP DATABASE \"${src_db}\";" > /dev/null
+            echo "VERIFIED tamper rejected: ${case_name}"
+          }
+
+          run_tamper_case "using_true" "ALTER POLICY organizations_tenant_isolation ON public.organizations USING (true);"
+          run_tamper_case "using_true_or" "ALTER POLICY organizations_tenant_isolation ON public.organizations USING (true OR id = current_setting('app.current_org_id', true));"
+          run_tamper_case "check_true_or" "ALTER POLICY organizations_tenant_isolation ON public.organizations WITH CHECK (true OR id = current_setting('app.current_org_id', true));"
+          run_tamper_case "extra_policy" "CREATE POLICY extra_open_select ON public.organizations FOR SELECT USING (true);"
+          run_tamper_case "wrong_role" "DROP POLICY organizations_tenant_isolation ON public.organizations; CREATE POLICY organizations_tenant_isolation ON public.organizations FOR ALL TO app_runtime USING (current_setting('app.rls_bypass', true) = 'true' OR id = current_setting('app.current_org_id', true)) WITH CHECK (current_setting('app.rls_bypass', true) = 'true' OR id = current_setting('app.current_org_id', true));"
+          run_tamper_case "wrong_cmd" "DROP POLICY organizations_tenant_isolation ON public.organizations; CREATE POLICY organizations_tenant_isolation ON public.organizations FOR SELECT USING (current_setting('app.rls_bypass', true) = 'true' OR id = current_setting('app.current_org_id', true));"
+          run_tamper_case "altered_pred" "ALTER POLICY organizations_tenant_isolation ON public.organizations USING (current_setting('app.rls_bypass', true) = 'true' OR id <> current_setting('app.current_org_id', true));"
+          run_tamper_case "missing_pol" "DROP POLICY organizations_tenant_isolation ON public.organizations;"
+          run_tamper_case "missing_idx" "DROP INDEX public.ix_tickets_org_status;"
+          run_tamper_case "missing_col" "ALTER TABLE public.tickets DROP COLUMN organization_id CASCADE;"
+          echo "VERIFIED: All PostgreSQL backup/restore positive & 15 negative CI tests passed."
 
   frontend:
     name: Frontend (Typecheck & Build)

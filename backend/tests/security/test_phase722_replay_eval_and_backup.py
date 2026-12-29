@@ -254,8 +254,11 @@ def test_backup_script_checks_all_25_rls_tables_and_exact_revision() -> None:
     assert "$srcRevAfter -ne $srcRev" in content
     assert "pg_policies" in content
     assert "expected_rls_catalog.json" in content
-    assert "unsafe permissive" in content
+    assert "Policy count mismatch" in content
+    assert "USING expression drift" in content
+    assert "WITH CHECK expression drift" in content
     assert len(manifest["tenant_tables"]) == 25
+    assert len(manifest["table_specs"]) == 25
     for tbl in (
         "organizations",
         "organization_memberships",

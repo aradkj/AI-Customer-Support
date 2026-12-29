@@ -401,6 +401,11 @@ def test_canonical_rls_catalog_manifest_integrity() -> None:
     assert manifest["required_extensions"] == ["vector"]
     assert len(manifest["tenant_tables"]) == 25
     assert len(set(manifest["tenant_tables"])) == 25
-    assert "current_setting('app.current_org_id'" in manifest["required_policy_token"]
+    assert len(manifest["table_specs"]) == 25
+    for spec in manifest["table_specs"]:
+        assert spec["rls_enabled"] is True
+        assert spec["rls_forced"] is True
+        assert len(spec["policies"]) == 1
+        assert "app.current_org_id" in spec["policies"][0]["normalized_using"]
     for count_tbl in manifest["row_count_tables"]:
         assert count_tbl in manifest["tenant_tables"]

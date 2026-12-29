@@ -1,5 +1,5 @@
 {
-  "schema_version": "phase7.2.3-v1",
+  "schema_version": "phase7.2.4-v1",
   "derived_from_migrations": [
     "0002_phase1_core_tenant_auth",
     "0003_phase2_documents_knowledge_rag",
@@ -13,33 +13,32 @@
     "vector"
   ],
   "tenant_tables": [
-    "organizations",
-    "organization_memberships",
-    "organization_invitations",
-    "audit_events",
-    "documents",
-    "document_versions",
-    "document_processing_jobs",
-    "knowledge_collections",
-    "collection_documents",
-    "document_chunks",
-    "chunk_embeddings",
-    "organization_ai_configs",
-    "ai_usage_events",
-    "embedding_reindex_jobs",
-    "conversations",
-    "conversation_messages",
     "agent_executions",
-    "tickets",
-    "ticket_messages",
-    "ticket_assignment_history",
-    "ticket_escalations",
-    "ticket_counters",
+    "ai_usage_events",
+    "audit_events",
+    "chunk_embeddings",
+    "collection_documents",
+    "conversation_messages",
+    "conversations",
+    "document_chunks",
+    "document_processing_jobs",
+    "document_versions",
+    "documents",
+    "embedding_reindex_jobs",
     "integration_instances",
+    "knowledge_collections",
+    "organization_ai_configs",
+    "organization_invitations",
+    "organization_memberships",
+    "organizations",
+    "ticket_assignment_history",
+    "ticket_counters",
+    "ticket_escalations",
+    "ticket_messages",
+    "tickets",
     "webhook_deliveries",
     "webhook_replay_nonces"
   ],
-  "required_policy_token": "current_setting('app.current_org_id'",
   "row_count_tables": [
     "organizations",
     "organization_memberships",
@@ -49,5 +48,935 @@
     "integration_instances",
     "webhook_deliveries",
     "audit_events"
+  ],
+  "table_specs": [
+    {
+      "schema": "public",
+      "table": "agent_executions",
+      "source_migration": "0005_phase4_conversations_agent",
+      "tenant_column": "organization_id",
+      "rls_enabled": true,
+      "rls_forced": true,
+      "primary_key_columns": [
+        "id"
+      ],
+      "required_columns": [
+        "id",
+        "organization_id"
+      ],
+      "required_indexes": [
+        "ix_agent_exec_org_conv",
+        "ix_agent_exec_org_outcome",
+        "ix_agent_executions_conversation_id",
+        "ix_agent_executions_created_at",
+        "ix_agent_executions_organization_id",
+        "ix_agent_executions_outcome"
+      ],
+      "policies": [
+        {
+          "policyname": "agent_executions_tenant_isolation",
+          "permissive": "PERMISSIVE",
+          "cmd": "ALL",
+          "roles": [
+            "public"
+          ],
+          "using_required": true,
+          "with_check_required": true,
+          "normalized_using": "current_setting('app.rls_bypass',true)='true'ororganization_id=current_setting('app.current_org_id',true)",
+          "normalized_with_check": "current_setting('app.rls_bypass',true)='true'ororganization_id=current_setting('app.current_org_id',true)",
+          "normalized_using_alt": "organization_id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'",
+          "normalized_with_check_alt": "organization_id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'"
+        }
+      ]
+    },
+    {
+      "schema": "public",
+      "table": "ai_usage_events",
+      "source_migration": "0004_phase3_providers_routing_usage",
+      "tenant_column": "organization_id",
+      "rls_enabled": true,
+      "rls_forced": true,
+      "primary_key_columns": [
+        "id"
+      ],
+      "required_columns": [
+        "id",
+        "organization_id"
+      ],
+      "required_indexes": [
+        "ix_ai_usage_events_capability",
+        "ix_ai_usage_events_created_at",
+        "ix_ai_usage_events_model_id",
+        "ix_ai_usage_events_organization_id",
+        "ix_ai_usage_events_provider_id",
+        "ix_ai_usage_events_routing_decision_id",
+        "ix_ai_usage_org_created",
+        "ix_ai_usage_org_provider_model"
+      ],
+      "policies": [
+        {
+          "policyname": "ai_usage_events_tenant_isolation",
+          "permissive": "PERMISSIVE",
+          "cmd": "ALL",
+          "roles": [
+            "public"
+          ],
+          "using_required": true,
+          "with_check_required": true,
+          "normalized_using": "current_setting('app.rls_bypass',true)='true'ororganization_id=current_setting('app.current_org_id',true)",
+          "normalized_with_check": "current_setting('app.rls_bypass',true)='true'ororganization_id=current_setting('app.current_org_id',true)",
+          "normalized_using_alt": "organization_id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'",
+          "normalized_with_check_alt": "organization_id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'"
+        }
+      ]
+    },
+    {
+      "schema": "public",
+      "table": "audit_events",
+      "source_migration": "0002_phase1_core_tenant_auth",
+      "tenant_column": "organization_id",
+      "rls_enabled": true,
+      "rls_forced": true,
+      "primary_key_columns": [
+        "id"
+      ],
+      "required_columns": [
+        "id",
+        "organization_id"
+      ],
+      "required_indexes": [
+        "ix_audit_events_action",
+        "ix_audit_events_actor_user_id",
+        "ix_audit_events_created_at",
+        "ix_audit_events_org_action",
+        "ix_audit_events_org_created",
+        "ix_audit_events_organization_id"
+      ],
+      "policies": [
+        {
+          "policyname": "audit_events_tenant_isolation",
+          "permissive": "PERMISSIVE",
+          "cmd": "ALL",
+          "roles": [
+            "public"
+          ],
+          "using_required": true,
+          "with_check_required": true,
+          "normalized_using": "current_setting('app.rls_bypass',true)='true'ororganization_id=current_setting('app.current_org_id',true)",
+          "normalized_with_check": "current_setting('app.rls_bypass',true)='true'ororganization_id=current_setting('app.current_org_id',true)",
+          "normalized_using_alt": "organization_id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'",
+          "normalized_with_check_alt": "organization_id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'"
+        }
+      ]
+    },
+    {
+      "schema": "public",
+      "table": "chunk_embeddings",
+      "source_migration": "0003_phase2_documents_knowledge_rag",
+      "tenant_column": "organization_id",
+      "rls_enabled": true,
+      "rls_forced": true,
+      "primary_key_columns": [
+        "id"
+      ],
+      "required_columns": [
+        "id",
+        "organization_id"
+      ],
+      "required_indexes": [
+        "ix_chunk_embeddings_chunk_id",
+        "ix_chunk_embeddings_document_id",
+        "ix_chunk_embeddings_organization_id",
+        "ix_chunk_embeddings_version_id",
+        "ix_embeddings_org_model_dims"
+      ],
+      "policies": [
+        {
+          "policyname": "chunk_embeddings_tenant_isolation",
+          "permissive": "PERMISSIVE",
+          "cmd": "ALL",
+          "roles": [
+            "public"
+          ],
+          "using_required": true,
+          "with_check_required": true,
+          "normalized_using": "current_setting('app.rls_bypass',true)='true'ororganization_id=current_setting('app.current_org_id',true)",
+          "normalized_with_check": "current_setting('app.rls_bypass',true)='true'ororganization_id=current_setting('app.current_org_id',true)",
+          "normalized_using_alt": "organization_id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'",
+          "normalized_with_check_alt": "organization_id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'"
+        }
+      ]
+    },
+    {
+      "schema": "public",
+      "table": "collection_documents",
+      "source_migration": "0003_phase2_documents_knowledge_rag",
+      "tenant_column": "organization_id",
+      "rls_enabled": true,
+      "rls_forced": true,
+      "primary_key_columns": [
+        "id"
+      ],
+      "required_columns": [
+        "id",
+        "organization_id"
+      ],
+      "required_indexes": [
+        "ix_collection_docs_org_collection",
+        "ix_collection_documents_collection_id",
+        "ix_collection_documents_document_id",
+        "ix_collection_documents_organization_id"
+      ],
+      "policies": [
+        {
+          "policyname": "collection_documents_tenant_isolation",
+          "permissive": "PERMISSIVE",
+          "cmd": "ALL",
+          "roles": [
+            "public"
+          ],
+          "using_required": true,
+          "with_check_required": true,
+          "normalized_using": "current_setting('app.rls_bypass',true)='true'ororganization_id=current_setting('app.current_org_id',true)",
+          "normalized_with_check": "current_setting('app.rls_bypass',true)='true'ororganization_id=current_setting('app.current_org_id',true)",
+          "normalized_using_alt": "organization_id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'",
+          "normalized_with_check_alt": "organization_id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'"
+        }
+      ]
+    },
+    {
+      "schema": "public",
+      "table": "conversation_messages",
+      "source_migration": "0005_phase4_conversations_agent",
+      "tenant_column": "organization_id",
+      "rls_enabled": true,
+      "rls_forced": true,
+      "primary_key_columns": [
+        "id"
+      ],
+      "required_columns": [
+        "id",
+        "organization_id"
+      ],
+      "required_indexes": [
+        "ix_conv_messages_org_conv_created",
+        "ix_conversation_messages_conversation_id",
+        "ix_conversation_messages_created_at",
+        "ix_conversation_messages_organization_id"
+      ],
+      "policies": [
+        {
+          "policyname": "conversation_messages_tenant_isolation",
+          "permissive": "PERMISSIVE",
+          "cmd": "ALL",
+          "roles": [
+            "public"
+          ],
+          "using_required": true,
+          "with_check_required": true,
+          "normalized_using": "current_setting('app.rls_bypass',true)='true'ororganization_id=current_setting('app.current_org_id',true)",
+          "normalized_with_check": "current_setting('app.rls_bypass',true)='true'ororganization_id=current_setting('app.current_org_id',true)",
+          "normalized_using_alt": "organization_id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'",
+          "normalized_with_check_alt": "organization_id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'"
+        }
+      ]
+    },
+    {
+      "schema": "public",
+      "table": "conversations",
+      "source_migration": "0005_phase4_conversations_agent",
+      "tenant_column": "organization_id",
+      "rls_enabled": true,
+      "rls_forced": true,
+      "primary_key_columns": [
+        "id"
+      ],
+      "required_columns": [
+        "id",
+        "organization_id"
+      ],
+      "required_indexes": [
+        "ix_conversations_org_owner",
+        "ix_conversations_organization_id",
+        "ix_conversations_owner_user_id",
+        "ix_conversations_status"
+      ],
+      "policies": [
+        {
+          "policyname": "conversations_tenant_isolation",
+          "permissive": "PERMISSIVE",
+          "cmd": "ALL",
+          "roles": [
+            "public"
+          ],
+          "using_required": true,
+          "with_check_required": true,
+          "normalized_using": "current_setting('app.rls_bypass',true)='true'ororganization_id=current_setting('app.current_org_id',true)",
+          "normalized_with_check": "current_setting('app.rls_bypass',true)='true'ororganization_id=current_setting('app.current_org_id',true)",
+          "normalized_using_alt": "organization_id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'",
+          "normalized_with_check_alt": "organization_id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'"
+        }
+      ]
+    },
+    {
+      "schema": "public",
+      "table": "document_chunks",
+      "source_migration": "0003_phase2_documents_knowledge_rag",
+      "tenant_column": "organization_id",
+      "rls_enabled": true,
+      "rls_forced": true,
+      "primary_key_columns": [
+        "id"
+      ],
+      "required_columns": [
+        "id",
+        "organization_id"
+      ],
+      "required_indexes": [
+        "ix_chunks_org_version",
+        "ix_document_chunks_content_checksum",
+        "ix_document_chunks_document_id",
+        "ix_document_chunks_organization_id",
+        "ix_document_chunks_version_id"
+      ],
+      "policies": [
+        {
+          "policyname": "document_chunks_tenant_isolation",
+          "permissive": "PERMISSIVE",
+          "cmd": "ALL",
+          "roles": [
+            "public"
+          ],
+          "using_required": true,
+          "with_check_required": true,
+          "normalized_using": "current_setting('app.rls_bypass',true)='true'ororganization_id=current_setting('app.current_org_id',true)",
+          "normalized_with_check": "current_setting('app.rls_bypass',true)='true'ororganization_id=current_setting('app.current_org_id',true)",
+          "normalized_using_alt": "organization_id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'",
+          "normalized_with_check_alt": "organization_id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'"
+        }
+      ]
+    },
+    {
+      "schema": "public",
+      "table": "document_processing_jobs",
+      "source_migration": "0003_phase2_documents_knowledge_rag",
+      "tenant_column": "organization_id",
+      "rls_enabled": true,
+      "rls_forced": true,
+      "primary_key_columns": [
+        "id"
+      ],
+      "required_columns": [
+        "id",
+        "organization_id"
+      ],
+      "required_indexes": [
+        "ix_doc_jobs_org_status",
+        "ix_document_processing_jobs_document_id",
+        "ix_document_processing_jobs_organization_id",
+        "ix_document_processing_jobs_status",
+        "ix_document_processing_jobs_version_id"
+      ],
+      "policies": [
+        {
+          "policyname": "document_processing_jobs_tenant_isolation",
+          "permissive": "PERMISSIVE",
+          "cmd": "ALL",
+          "roles": [
+            "public"
+          ],
+          "using_required": true,
+          "with_check_required": true,
+          "normalized_using": "current_setting('app.rls_bypass',true)='true'ororganization_id=current_setting('app.current_org_id',true)",
+          "normalized_with_check": "current_setting('app.rls_bypass',true)='true'ororganization_id=current_setting('app.current_org_id',true)",
+          "normalized_using_alt": "organization_id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'",
+          "normalized_with_check_alt": "organization_id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'"
+        }
+      ]
+    },
+    {
+      "schema": "public",
+      "table": "document_versions",
+      "source_migration": "0003_phase2_documents_knowledge_rag",
+      "tenant_column": "organization_id",
+      "rls_enabled": true,
+      "rls_forced": true,
+      "primary_key_columns": [
+        "id"
+      ],
+      "required_columns": [
+        "id",
+        "organization_id"
+      ],
+      "required_indexes": [
+        "ix_doc_versions_org_doc",
+        "ix_document_versions_document_id",
+        "ix_document_versions_organization_id"
+      ],
+      "policies": [
+        {
+          "policyname": "document_versions_tenant_isolation",
+          "permissive": "PERMISSIVE",
+          "cmd": "ALL",
+          "roles": [
+            "public"
+          ],
+          "using_required": true,
+          "with_check_required": true,
+          "normalized_using": "current_setting('app.rls_bypass',true)='true'ororganization_id=current_setting('app.current_org_id',true)",
+          "normalized_with_check": "current_setting('app.rls_bypass',true)='true'ororganization_id=current_setting('app.current_org_id',true)",
+          "normalized_using_alt": "organization_id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'",
+          "normalized_with_check_alt": "organization_id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'"
+        }
+      ]
+    },
+    {
+      "schema": "public",
+      "table": "documents",
+      "source_migration": "0003_phase2_documents_knowledge_rag",
+      "tenant_column": "organization_id",
+      "rls_enabled": true,
+      "rls_forced": true,
+      "primary_key_columns": [
+        "id"
+      ],
+      "required_columns": [
+        "id",
+        "organization_id"
+      ],
+      "required_indexes": [
+        "ix_documents_checksum",
+        "ix_documents_org_checksum",
+        "ix_documents_org_status",
+        "ix_documents_organization_id",
+        "ix_documents_status"
+      ],
+      "policies": [
+        {
+          "policyname": "documents_tenant_isolation",
+          "permissive": "PERMISSIVE",
+          "cmd": "ALL",
+          "roles": [
+            "public"
+          ],
+          "using_required": true,
+          "with_check_required": true,
+          "normalized_using": "current_setting('app.rls_bypass',true)='true'ororganization_id=current_setting('app.current_org_id',true)",
+          "normalized_with_check": "current_setting('app.rls_bypass',true)='true'ororganization_id=current_setting('app.current_org_id',true)",
+          "normalized_using_alt": "organization_id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'",
+          "normalized_with_check_alt": "organization_id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'"
+        }
+      ]
+    },
+    {
+      "schema": "public",
+      "table": "embedding_reindex_jobs",
+      "source_migration": "0004_phase3_providers_routing_usage",
+      "tenant_column": "organization_id",
+      "rls_enabled": true,
+      "rls_forced": true,
+      "primary_key_columns": [
+        "id"
+      ],
+      "required_columns": [
+        "id",
+        "organization_id"
+      ],
+      "required_indexes": [
+        "ix_embedding_reindex_jobs_organization_id",
+        "ix_embedding_reindex_jobs_status",
+        "ix_reindex_org_status"
+      ],
+      "policies": [
+        {
+          "policyname": "embedding_reindex_jobs_tenant_isolation",
+          "permissive": "PERMISSIVE",
+          "cmd": "ALL",
+          "roles": [
+            "public"
+          ],
+          "using_required": true,
+          "with_check_required": true,
+          "normalized_using": "current_setting('app.rls_bypass',true)='true'ororganization_id=current_setting('app.current_org_id',true)",
+          "normalized_with_check": "current_setting('app.rls_bypass',true)='true'ororganization_id=current_setting('app.current_org_id',true)",
+          "normalized_using_alt": "organization_id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'",
+          "normalized_with_check_alt": "organization_id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'"
+        }
+      ]
+    },
+    {
+      "schema": "public",
+      "table": "integration_instances",
+      "source_migration": "0008_phase6_integrations_events",
+      "tenant_column": "organization_id",
+      "rls_enabled": true,
+      "rls_forced": true,
+      "primary_key_columns": [
+        "id"
+      ],
+      "required_columns": [
+        "id",
+        "organization_id"
+      ],
+      "required_indexes": [
+        "ix_integration_instances_organization_id",
+        "ix_integrations_org_status"
+      ],
+      "policies": [
+        {
+          "policyname": "integration_instances_tenant_isolation",
+          "permissive": "PERMISSIVE",
+          "cmd": "ALL",
+          "roles": [
+            "public"
+          ],
+          "using_required": true,
+          "with_check_required": true,
+          "normalized_using": "current_setting('app.rls_bypass',true)='true'ororganization_id=current_setting('app.current_org_id',true)",
+          "normalized_with_check": "current_setting('app.rls_bypass',true)='true'ororganization_id=current_setting('app.current_org_id',true)",
+          "normalized_using_alt": "organization_id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'",
+          "normalized_with_check_alt": "organization_id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'"
+        }
+      ]
+    },
+    {
+      "schema": "public",
+      "table": "knowledge_collections",
+      "source_migration": "0003_phase2_documents_knowledge_rag",
+      "tenant_column": "organization_id",
+      "rls_enabled": true,
+      "rls_forced": true,
+      "primary_key_columns": [
+        "id"
+      ],
+      "required_columns": [
+        "id",
+        "organization_id"
+      ],
+      "required_indexes": [
+        "ix_knowledge_collections_organization_id",
+        "ix_knowledge_collections_status"
+      ],
+      "policies": [
+        {
+          "policyname": "knowledge_collections_tenant_isolation",
+          "permissive": "PERMISSIVE",
+          "cmd": "ALL",
+          "roles": [
+            "public"
+          ],
+          "using_required": true,
+          "with_check_required": true,
+          "normalized_using": "current_setting('app.rls_bypass',true)='true'ororganization_id=current_setting('app.current_org_id',true)",
+          "normalized_with_check": "current_setting('app.rls_bypass',true)='true'ororganization_id=current_setting('app.current_org_id',true)",
+          "normalized_using_alt": "organization_id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'",
+          "normalized_with_check_alt": "organization_id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'"
+        }
+      ]
+    },
+    {
+      "schema": "public",
+      "table": "organization_ai_configs",
+      "source_migration": "0004_phase3_providers_routing_usage",
+      "tenant_column": "organization_id",
+      "rls_enabled": true,
+      "rls_forced": true,
+      "primary_key_columns": [
+        "id"
+      ],
+      "required_columns": [
+        "id",
+        "organization_id"
+      ],
+      "required_indexes": [
+        "ix_organization_ai_configs_organization_id"
+      ],
+      "policies": [
+        {
+          "policyname": "organization_ai_configs_tenant_isolation",
+          "permissive": "PERMISSIVE",
+          "cmd": "ALL",
+          "roles": [
+            "public"
+          ],
+          "using_required": true,
+          "with_check_required": true,
+          "normalized_using": "current_setting('app.rls_bypass',true)='true'ororganization_id=current_setting('app.current_org_id',true)",
+          "normalized_with_check": "current_setting('app.rls_bypass',true)='true'ororganization_id=current_setting('app.current_org_id',true)",
+          "normalized_using_alt": "organization_id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'",
+          "normalized_with_check_alt": "organization_id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'"
+        }
+      ]
+    },
+    {
+      "schema": "public",
+      "table": "organization_invitations",
+      "source_migration": "0002_phase1_core_tenant_auth",
+      "tenant_column": "organization_id",
+      "rls_enabled": true,
+      "rls_forced": true,
+      "primary_key_columns": [
+        "id"
+      ],
+      "required_columns": [
+        "id",
+        "organization_id"
+      ],
+      "required_indexes": [
+        "ix_invitation_org_email_status",
+        "ix_organization_invitations_email",
+        "ix_organization_invitations_organization_id",
+        "ix_organization_invitations_status",
+        "ix_organization_invitations_token_hash"
+      ],
+      "policies": [
+        {
+          "policyname": "organization_invitations_tenant_isolation",
+          "permissive": "PERMISSIVE",
+          "cmd": "ALL",
+          "roles": [
+            "public"
+          ],
+          "using_required": true,
+          "with_check_required": true,
+          "normalized_using": "current_setting('app.rls_bypass',true)='true'ororganization_id=current_setting('app.current_org_id',true)",
+          "normalized_with_check": "current_setting('app.rls_bypass',true)='true'ororganization_id=current_setting('app.current_org_id',true)",
+          "normalized_using_alt": "organization_id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'",
+          "normalized_with_check_alt": "organization_id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'"
+        }
+      ]
+    },
+    {
+      "schema": "public",
+      "table": "organization_memberships",
+      "source_migration": "0002_phase1_core_tenant_auth",
+      "tenant_column": "organization_id",
+      "rls_enabled": true,
+      "rls_forced": true,
+      "primary_key_columns": [
+        "id"
+      ],
+      "required_columns": [
+        "id",
+        "organization_id"
+      ],
+      "required_indexes": [
+        "ix_membership_org_role_status",
+        "ix_organization_memberships_organization_id",
+        "ix_organization_memberships_status",
+        "ix_organization_memberships_user_id"
+      ],
+      "policies": [
+        {
+          "policyname": "organization_memberships_tenant_isolation",
+          "permissive": "PERMISSIVE",
+          "cmd": "ALL",
+          "roles": [
+            "public"
+          ],
+          "using_required": true,
+          "with_check_required": true,
+          "normalized_using": "current_setting('app.rls_bypass',true)='true'ororganization_id=current_setting('app.current_org_id',true)",
+          "normalized_with_check": "current_setting('app.rls_bypass',true)='true'ororganization_id=current_setting('app.current_org_id',true)",
+          "normalized_using_alt": "organization_id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'",
+          "normalized_with_check_alt": "organization_id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'"
+        }
+      ]
+    },
+    {
+      "schema": "public",
+      "table": "organizations",
+      "source_migration": "0002_phase1_core_tenant_auth",
+      "tenant_column": "id",
+      "rls_enabled": true,
+      "rls_forced": true,
+      "primary_key_columns": [
+        "id"
+      ],
+      "required_columns": [
+        "id"
+      ],
+      "required_indexes": [
+        "ix_organizations_slug",
+        "ix_organizations_status"
+      ],
+      "policies": [
+        {
+          "policyname": "organizations_tenant_isolation",
+          "permissive": "PERMISSIVE",
+          "cmd": "ALL",
+          "roles": [
+            "public"
+          ],
+          "using_required": true,
+          "with_check_required": true,
+          "normalized_using": "current_setting('app.rls_bypass',true)='true'orid=current_setting('app.current_org_id',true)",
+          "normalized_with_check": "current_setting('app.rls_bypass',true)='true'orid=current_setting('app.current_org_id',true)",
+          "normalized_using_alt": "id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'",
+          "normalized_with_check_alt": "id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'"
+        }
+      ]
+    },
+    {
+      "schema": "public",
+      "table": "ticket_assignment_history",
+      "source_migration": "0006_phase5_ticketing_handoff",
+      "tenant_column": "organization_id",
+      "rls_enabled": true,
+      "rls_forced": true,
+      "primary_key_columns": [
+        "id"
+      ],
+      "required_columns": [
+        "id",
+        "organization_id"
+      ],
+      "required_indexes": [
+        "ix_ticket_assign_hist_org_ticket",
+        "ix_ticket_assignment_history_created_at",
+        "ix_ticket_assignment_history_organization_id",
+        "ix_ticket_assignment_history_ticket_id"
+      ],
+      "policies": [
+        {
+          "policyname": "ticket_assignment_history_tenant_isolation",
+          "permissive": "PERMISSIVE",
+          "cmd": "ALL",
+          "roles": [
+            "public"
+          ],
+          "using_required": true,
+          "with_check_required": true,
+          "normalized_using": "current_setting('app.rls_bypass',true)='true'ororganization_id=current_setting('app.current_org_id',true)",
+          "normalized_with_check": "current_setting('app.rls_bypass',true)='true'ororganization_id=current_setting('app.current_org_id',true)",
+          "normalized_using_alt": "organization_id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'",
+          "normalized_with_check_alt": "organization_id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'"
+        }
+      ]
+    },
+    {
+      "schema": "public",
+      "table": "ticket_counters",
+      "source_migration": "0007_phase5_1_ticket_counters",
+      "tenant_column": "organization_id",
+      "rls_enabled": true,
+      "rls_forced": true,
+      "primary_key_columns": [
+        "organization_id"
+      ],
+      "required_columns": [
+        "organization_id"
+      ],
+      "required_indexes": [],
+      "policies": [
+        {
+          "policyname": "ticket_counters_tenant_isolation",
+          "permissive": "PERMISSIVE",
+          "cmd": "ALL",
+          "roles": [
+            "public"
+          ],
+          "using_required": true,
+          "with_check_required": true,
+          "normalized_using": "current_setting('app.rls_bypass',true)='true'ororganization_id=current_setting('app.current_org_id',true)",
+          "normalized_with_check": "current_setting('app.rls_bypass',true)='true'ororganization_id=current_setting('app.current_org_id',true)",
+          "normalized_using_alt": "organization_id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'",
+          "normalized_with_check_alt": "organization_id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'"
+        }
+      ]
+    },
+    {
+      "schema": "public",
+      "table": "ticket_escalations",
+      "source_migration": "0006_phase5_ticketing_handoff",
+      "tenant_column": "organization_id",
+      "rls_enabled": true,
+      "rls_forced": true,
+      "primary_key_columns": [
+        "id"
+      ],
+      "required_columns": [
+        "id",
+        "organization_id"
+      ],
+      "required_indexes": [
+        "ix_ticket_escalations_created_at",
+        "ix_ticket_escalations_org_ticket",
+        "ix_ticket_escalations_organization_id",
+        "ix_ticket_escalations_ticket_id"
+      ],
+      "policies": [
+        {
+          "policyname": "ticket_escalations_tenant_isolation",
+          "permissive": "PERMISSIVE",
+          "cmd": "ALL",
+          "roles": [
+            "public"
+          ],
+          "using_required": true,
+          "with_check_required": true,
+          "normalized_using": "current_setting('app.rls_bypass',true)='true'ororganization_id=current_setting('app.current_org_id',true)",
+          "normalized_with_check": "current_setting('app.rls_bypass',true)='true'ororganization_id=current_setting('app.current_org_id',true)",
+          "normalized_using_alt": "organization_id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'",
+          "normalized_with_check_alt": "organization_id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'"
+        }
+      ]
+    },
+    {
+      "schema": "public",
+      "table": "ticket_messages",
+      "source_migration": "0006_phase5_ticketing_handoff",
+      "tenant_column": "organization_id",
+      "rls_enabled": true,
+      "rls_forced": true,
+      "primary_key_columns": [
+        "id"
+      ],
+      "required_columns": [
+        "id",
+        "organization_id"
+      ],
+      "required_indexes": [
+        "ix_ticket_messages_created_at",
+        "ix_ticket_messages_org_ticket_created",
+        "ix_ticket_messages_organization_id",
+        "ix_ticket_messages_ticket_id"
+      ],
+      "policies": [
+        {
+          "policyname": "ticket_messages_tenant_isolation",
+          "permissive": "PERMISSIVE",
+          "cmd": "ALL",
+          "roles": [
+            "public"
+          ],
+          "using_required": true,
+          "with_check_required": true,
+          "normalized_using": "current_setting('app.rls_bypass',true)='true'ororganization_id=current_setting('app.current_org_id',true)",
+          "normalized_with_check": "current_setting('app.rls_bypass',true)='true'ororganization_id=current_setting('app.current_org_id',true)",
+          "normalized_using_alt": "organization_id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'",
+          "normalized_with_check_alt": "organization_id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'"
+        }
+      ]
+    },
+    {
+      "schema": "public",
+      "table": "tickets",
+      "source_migration": "0006_phase5_ticketing_handoff",
+      "tenant_column": "organization_id",
+      "rls_enabled": true,
+      "rls_forced": true,
+      "primary_key_columns": [
+        "id"
+      ],
+      "required_columns": [
+        "id",
+        "organization_id"
+      ],
+      "required_indexes": [
+        "ix_tickets_agent_execution_id",
+        "ix_tickets_assigned_to_user_id",
+        "ix_tickets_category",
+        "ix_tickets_conversation_id",
+        "ix_tickets_created_at",
+        "ix_tickets_customer_user_id",
+        "ix_tickets_org_assignee",
+        "ix_tickets_org_customer",
+        "ix_tickets_org_status_priority",
+        "ix_tickets_organization_id",
+        "ix_tickets_priority",
+        "ix_tickets_source",
+        "ix_tickets_status"
+      ],
+      "policies": [
+        {
+          "policyname": "tickets_tenant_isolation",
+          "permissive": "PERMISSIVE",
+          "cmd": "ALL",
+          "roles": [
+            "public"
+          ],
+          "using_required": true,
+          "with_check_required": true,
+          "normalized_using": "current_setting('app.rls_bypass',true)='true'ororganization_id=current_setting('app.current_org_id',true)",
+          "normalized_with_check": "current_setting('app.rls_bypass',true)='true'ororganization_id=current_setting('app.current_org_id',true)",
+          "normalized_using_alt": "organization_id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'",
+          "normalized_with_check_alt": "organization_id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'"
+        }
+      ]
+    },
+    {
+      "schema": "public",
+      "table": "webhook_deliveries",
+      "source_migration": "0008_phase6_integrations_events",
+      "tenant_column": "organization_id",
+      "rls_enabled": true,
+      "rls_forced": true,
+      "primary_key_columns": [
+        "id"
+      ],
+      "required_columns": [
+        "id",
+        "organization_id"
+      ],
+      "required_indexes": [
+        "ix_webhook_deliveries_created_at",
+        "ix_webhook_deliveries_due",
+        "ix_webhook_deliveries_integration_id",
+        "ix_webhook_deliveries_org_integration",
+        "ix_webhook_deliveries_organization_id"
+      ],
+      "policies": [
+        {
+          "policyname": "webhook_deliveries_tenant_isolation",
+          "permissive": "PERMISSIVE",
+          "cmd": "ALL",
+          "roles": [
+            "public"
+          ],
+          "using_required": true,
+          "with_check_required": true,
+          "normalized_using": "current_setting('app.rls_bypass',true)='true'ororganization_id=current_setting('app.current_org_id',true)",
+          "normalized_with_check": "current_setting('app.rls_bypass',true)='true'ororganization_id=current_setting('app.current_org_id',true)",
+          "normalized_using_alt": "organization_id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'",
+          "normalized_with_check_alt": "organization_id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'"
+        }
+      ]
+    },
+    {
+      "schema": "public",
+      "table": "webhook_replay_nonces",
+      "source_migration": "0008_phase6_integrations_events",
+      "tenant_column": "organization_id",
+      "rls_enabled": true,
+      "rls_forced": true,
+      "primary_key_columns": [
+        "id"
+      ],
+      "required_columns": [
+        "id",
+        "organization_id"
+      ],
+      "required_indexes": [
+        "ix_webhook_replay_nonces_integration_id",
+        "ix_webhook_replay_nonces_organization_id"
+      ],
+      "policies": [
+        {
+          "policyname": "webhook_replay_nonces_tenant_isolation",
+          "permissive": "PERMISSIVE",
+          "cmd": "ALL",
+          "roles": [
+            "public"
+          ],
+          "using_required": true,
+          "with_check_required": true,
+          "normalized_using": "current_setting('app.rls_bypass',true)='true'ororganization_id=current_setting('app.current_org_id',true)",
+          "normalized_with_check": "current_setting('app.rls_bypass',true)='true'ororganization_id=current_setting('app.current_org_id',true)",
+          "normalized_using_alt": "organization_id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'",
+          "normalized_with_check_alt": "organization_id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'"
+        }
+      ]
+    }
   ]
 }

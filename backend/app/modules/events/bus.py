@@ -66,6 +66,7 @@ class EventSubscription:
         self.dropped_count = 0
         self.resync_required = False
         self.resync_reason: str | None = None
+        self.resync_status: ReplayStatus = ReplayStatus.EMPTY
         self.latest_known_seq = 0
         self.closed = False
         self._last_seq = 0
@@ -153,7 +154,8 @@ class InMemoryEventBus:
     def __init__(self, *, max_events_per_org: int = 200) -> None:
         self._lock = threading.Lock()
         self._max = max_events_per_org
-        self._seq = 0
+        # Per-organization contiguous sequence counters (parity with RedisStreamsEventBus).
+        self._seqs: dict[str, int] = defaultdict(int)
         self._buffers: dict[str, deque[OrgEvent]] = defaultdict(lambda: deque(maxlen=self._max))
         self._subs: dict[str, list[EventSubscription]] = defaultdict(list)
 
@@ -165,7 +167,7 @@ class InMemoryEventBus:
         payload: dict[str, Any],
         is_internal_only: bool = False,
     ) -> OrgEvent:
-        """Allocate sequence number and fan out atomically under ``self._lock``.
+        """Allocate per-org sequence number and fan out atomically under ``self._lock``.
 
         ``sub.push()`` is strictly non-blocking (``queue.put_nowait``), so no network
         or slow I/O occurs under the lock. Lock acquisition order is always
@@ -173,9 +175,9 @@ class InMemoryEventBus:
         concurrent publishers cannot deliver sequence numbers out of order.
         """
         with self._lock:
-            self._seq += 1
+            self._seqs[organization_id] += 1
             ev = OrgEvent(
-                seq=self._seq,
+                seq=self._seqs[organization_id],
                 organization_id=organization_id,
                 event_type=event_type,
                 payload=dict(payload),
@@ -206,27 +208,36 @@ class InMemoryEventBus:
             )
         with self._lock:
             buf = self._buffers.get(organization_id)
-            latest_global = self._seq
+            org_latest = self._seqs.get(organization_id, 0)
             if not buf:
-                if after_seq > latest_global:
+                if after_seq > org_latest:
                     return ReplayResult(
                         events=[],
                         resync_required=True,
                         resync_reason=ReplayStatus.CURSOR_AHEAD.value,
                         last_delivered_seq=after_seq,
-                        latest_known_seq=latest_global,
+                        latest_known_seq=org_latest,
                         status=ReplayStatus.CURSOR_AHEAD,
+                    )
+                if org_latest > after_seq:
+                    return ReplayResult(
+                        events=[],
+                        resync_required=True,
+                        resync_reason=ReplayStatus.RETENTION_EXPIRED.value,
+                        last_delivered_seq=after_seq,
+                        latest_known_seq=org_latest,
+                        status=ReplayStatus.RETENTION_EXPIRED,
                     )
                 return ReplayResult(
                     events=[],
                     resync_required=False,
                     resync_reason=None,
                     last_delivered_seq=after_seq,
-                    latest_known_seq=latest_global,
+                    latest_known_seq=org_latest,
                     status=ReplayStatus.EMPTY,
                 )
             oldest_seq = buf[0].seq
-            latest_seq = max(latest_global, buf[-1].seq)
+            latest_seq = max(org_latest, buf[-1].seq)
             if after_seq > latest_seq:
                 return ReplayResult(
                     events=[],
@@ -236,7 +247,8 @@ class InMemoryEventBus:
                     latest_known_seq=latest_seq,
                     status=ReplayStatus.CURSOR_AHEAD,
                 )
-            if after_seq > 0 and after_seq < oldest_seq - 1:
+            # Applies equally to after_seq == 0 (if oldest_seq > 1, seq 1..oldest-1 were evicted).
+            if oldest_seq > after_seq + 1:
                 return ReplayResult(
                     events=[],
                     resync_required=True,
@@ -309,17 +321,57 @@ class InMemoryEventBus:
         # Push replay AND register subscriber atomically under self._lock so no concurrent
         # publish() can interleave a newer event ahead of older replayed events.
         with self._lock:
+            if after_seq < 0:
+                sub.resync_required = True
+                sub.resync_reason = ReplayStatus.INVALID_CURSOR.value
+                sub.resync_status = ReplayStatus.INVALID_CURSOR
+                self._subs[organization_id].append(sub)
+                return sub
+            buf = self._buffers.get(organization_id)
+            org_latest = self._seqs.get(organization_id, 0)
+            if not buf:
+                if after_seq > org_latest:
+                    sub.resync_required = True
+                    sub.resync_reason = ReplayStatus.CURSOR_AHEAD.value
+                    sub.resync_status = ReplayStatus.CURSOR_AHEAD
+                    sub.latest_known_seq = org_latest
+                elif org_latest > after_seq:
+                    sub.resync_required = True
+                    sub.resync_reason = ReplayStatus.RETENTION_EXPIRED.value
+                    sub.resync_status = ReplayStatus.RETENTION_EXPIRED
+                    sub.latest_known_seq = org_latest
+                self._subs[organization_id].append(sub)
+                return sub
+
+            oldest_seq = buf[0].seq
+            latest_seq = max(org_latest, buf[-1].seq)
+            sub.latest_known_seq = latest_seq
+            if after_seq > latest_seq:
+                sub.resync_required = True
+                sub.resync_reason = ReplayStatus.CURSOR_AHEAD.value
+                sub.resync_status = ReplayStatus.CURSOR_AHEAD
+                self._subs[organization_id].append(sub)
+                return sub
+            if oldest_seq > after_seq + 1:
+                sub.resync_required = True
+                sub.resync_reason = ReplayStatus.RETENTION_EXPIRED.value
+                sub.resync_status = ReplayStatus.RETENTION_EXPIRED
+                self._subs[organization_id].append(sub)
+                return sub
+
             replay = [
                 ev
-                for ev in self._buffers.get(organization_id, ())
+                for ev in buf
                 if ev.seq > after_seq and (include_internal or not ev.is_internal_only)
             ]
             if len(replay) > max_queue_size:
                 sub.dropped_count += len(replay) - max_queue_size
                 sub.resync_required = True
-                sub.resync_reason = "queue_overflow"
-                sub.latest_known_seq = max(sub.latest_known_seq, replay[-1].seq)
-                replay = replay[-max_queue_size:]
+                sub.resync_reason = ReplayStatus.REPLAY_LIMIT_EXCEEDED.value
+                sub.resync_status = ReplayStatus.REPLAY_LIMIT_EXCEEDED
+                sub.latest_known_seq = max(sub.latest_known_seq, latest_seq)
+                self._subs[organization_id].append(sub)
+                return sub
             for ev in replay:
                 sub.push(ev)
             self._subs[organization_id].append(sub)

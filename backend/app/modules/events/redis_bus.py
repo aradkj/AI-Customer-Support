@@ -426,6 +426,22 @@ class RedisStreamsEventBus:
         last_stream_seq = int(entries[-1][1].get("seq", oldest_seq))
         latest_seq = max(counter_seq, last_stream_seq)
 
+        # Fail closed on counter/stream inconsistency (missing or rewound counter).
+        if counter_seq < last_stream_seq:
+            self._record_retention_expiration()
+            return (
+                ReplayResult(
+                    events=[],
+                    resync_required=True,
+                    resync_reason="counter_stream_inconsistent",
+                    last_delivered_seq=after_seq,
+                    latest_known_seq=latest_seq,
+                    status=ReplayStatus.RETENTION_EXPIRED,
+                ),
+                last_entry_id,
+                last_stream_seq,
+            )
+
         if after_seq > latest_seq:
             self._record_resync()
             return (
@@ -441,7 +457,8 @@ class RedisStreamsEventBus:
                 last_stream_seq,
             )
 
-        if after_seq > 0 and oldest_seq > after_seq + 1:
+        # Applies to after_seq == 0 as well: if oldest_seq > 1, seq 1..oldest-1 were trimmed.
+        if oldest_seq > after_seq + 1:
             self._record_retention_expiration()
             return (
                 ReplayResult(

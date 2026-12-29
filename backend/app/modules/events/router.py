@@ -23,6 +23,7 @@ from app.modules.organizations.permissions import Permission, has_permission
 router = APIRouter(prefix="/organizations/{org_id}/events", tags=["events"])
 
 _NON_NEGATIVE_INT_RE = re.compile(r"^\d+$")
+_MAX_CURSOR_VALUE = 9_223_372_036_854_775_807  # signed 64-bit integer max
 
 
 def get_event_bus(request: Request) -> EventBus:
@@ -63,12 +64,23 @@ def _format_resync_sse(
 
 
 def _resolve_resume_cursor(after_seq: int, last_event_id: str | None) -> tuple[int, bool]:
-    """Validate and resolve the effective resume cursor. Returns ``(cursor, is_valid)``."""
+    """Validate and resolve the effective resume cursor.
+
+    Precedence: when both ``after_seq`` and ``Last-Event-ID`` are valid non-negative
+    int64 values, resume from ``max(after_seq, last_event_id)`` so already-acknowledged
+    events are not replayed. Any malformed or oversized ``Last-Event-ID`` fails closed
+    with ``invalid_cursor``.
+    """
+    if after_seq < 0 or after_seq > _MAX_CURSOR_VALUE:
+        return 0, False
     if last_event_id is not None and last_event_id.strip() != "":
         raw = last_event_id.strip()
-        if not _NON_NEGATIVE_INT_RE.match(raw):
+        if len(raw) > 19 or not _NON_NEGATIVE_INT_RE.match(raw):
             return 0, False
-        return max(after_seq, int(raw)), True
+        parsed = int(raw)
+        if parsed > _MAX_CURSOR_VALUE:
+            return 0, False
+        return max(after_seq, parsed), True
     return after_seq, True
 
 
