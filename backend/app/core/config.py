@@ -46,8 +46,11 @@ class Settings(BaseSettings):
     database_url: str = "sqlite:///./data/support_platform_dev.db"
     database_echo: bool = False
 
-    # Redis
+    # Redis & Multi-Replica Event Bus (Phase 7.2)
     redis_url: str = "redis://localhost:6379/0"
+    event_bus_backend: Literal["memory", "redis"] = "memory"
+    event_bus_stream_prefix: str = "support:events"
+    event_bus_stream_maxlen: int = Field(default=1000, ge=50, le=100000)
 
     # AI Providers (Phase 3)
     ollama_base_url: str = "http://localhost:11434"

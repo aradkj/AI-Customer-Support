@@ -71,6 +71,15 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     defaults:
       run:
         working-directory: backend
@@ -87,10 +96,10 @@ jobs:
           cache: pip
           cache-dependency-path: backend/pyproject.toml
 
-      - name: Install backend + PostgreSQL dependencies
+      - name: Install backend + PostgreSQL + Redis dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install ".[dev,postgres]"
+          pip install ".[dev,postgres,redis]"
 
       - name: Verify Alembic migrations round-trip (PostgreSQL)
         run: |
@@ -173,6 +182,7 @@ jobs:
           DATABASE_URL: postgresql+psycopg://app_runtime:app_runtime@localhost:5432/support_platform_test
           TEST_DATABASE_URL: postgresql+psycopg://app_runtime:app_runtime@localhost:5432/support_platform_test
           WEBHOOK_WORKER_DATABASE_URL: postgresql+psycopg://webhook_worker:webhook_worker@localhost:5432/support_platform_test
+          EVENT_BUS_TEST_REDIS_URL: redis://localhost:6379/0
         run: |
           set +e
           pytest -rs --tb=short > pytest_pg.log 2>&1
