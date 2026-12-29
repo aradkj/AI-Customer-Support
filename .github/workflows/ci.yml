@@ -207,10 +207,19 @@ jobs:
           mkdir -p /tmp/pg_backup_ci
 
           # 1. Positive end-to-end drill with strict row counts & canonical 25-table RLS policy verification
+          set +e
           pwsh -NoProfile -File ../scripts/verify_pg_backup_restore.ps1 \
             -VerifyDbName support_platform_restore_verify_ci \
             -BackupDir /tmp/pg_backup_ci \
-            -StrictRowCounts
+            -StrictRowCounts > /tmp/pg_backup_ci/positive.log 2>&1
+          drill_rc=$?
+          cat /tmp/pg_backup_ci/positive.log
+          if [ $drill_rc -ne 0 ]; then
+            msg=$(tail -n 25 /tmp/pg_backup_ci/positive.log | sed ':a;N;$!ba;s/\n/%0A/g')
+            echo "::error title=Backup Drill Positive Failure::${msg}"
+            exit $drill_rc
+          fi
+          set -e
           DUMP_FILE=$(ls -t /tmp/pg_backup_ci/support-platform-*.dump | head -n 1)
           test -s "$DUMP_FILE"
           echo "VERIFIED: Positive drill passed; retained archive=$DUMP_FILE"

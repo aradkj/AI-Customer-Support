@@ -39,7 +39,8 @@ if ($env:PGDATABASE -eq $VerifyDbName) {
 }
 
 if (-not $CatalogManifest) {
-    $CatalogManifest = Join-Path $PSScriptRoot "..\docs\OPERATIONS\expected_rls_catalog.json"
+    $repoRoot = Split-Path -Parent $PSScriptRoot
+    $CatalogManifest = Join-Path (Join-Path (Join-Path $repoRoot "docs") "OPERATIONS") "expected_rls_catalog.json"
 }
 if (-not (Test-Path $CatalogManifest)) {
     throw "Catalog manifest not found: $CatalogManifest"
