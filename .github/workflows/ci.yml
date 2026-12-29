@@ -203,7 +203,20 @@ jobs:
           PGDATABASE: support_platform_test
         run: |
           set -euo pipefail
+          # Match PostgreSQL 16 client tools to the pgvector:pg16 server (avoids PG 17 transaction_timeout).
+          if [ ! -x /usr/lib/postgresql/16/bin/pg_dump ]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq postgresql-client-16 || {
+              sudo sh -c 'echo "deb http://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" > /etc/apt/sources.list.d/pgdg.list'
+              curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc | sudo tee /etc/apt/trusted.gpg.d/pgdg.asc > /dev/null
+              sudo apt-get update -qq
+              sudo apt-get install -y -qq postgresql-client-16
+            }
+          fi
+          export PATH="/usr/lib/postgresql/16/bin:$PATH"
           which psql pg_dump pg_restore pwsh
+          pg_dump --version
+          pg_restore --version
           mkdir -p /tmp/pg_backup_ci
 
           # 1. Positive end-to-end drill with strict row counts & canonical 25-table RLS policy verification
