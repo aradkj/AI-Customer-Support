@@ -1,14 +1,16 @@
 """Reproducible live LLM evaluation runner wired to the real ProviderRegistry.
 
-Keeps ordinary CI deterministic (no paid credentials required). When invoked from the CLI:
-- Connects to the configured Ollama or cloud adapter via ``ProviderRegistry``.
-- Validates provider existence, enabled state, and ``AICapability.CHAT``.
-- Never fabricates outputs or prints API keys/secrets.
-- Exits non-zero with ``status="blocked_no_live_provider"`` or ``"error"`` when unavailable.
+Phase 7.2.2 hardening:
+- Strictly enforces registered model allowlist (unknown models rejected before dispatch).
+- Truthful statuses: ``completed`` (all succeeded), ``partial`` (mixed), ``failed`` (0 ok),
+  ``blocked_no_live_provider`` (unconfigured/unknown/disabled provider or model).
+- Redacts tokens, API keys, and encrypted secret envelopes from persisted excerpts.
+- Separates ``deterministic_classifier`` metrics from ``live_model_observation``.
 """
 
 import argparse
 import json
+import re
 import sys
 import time
 from datetime import UTC, datetime
@@ -20,7 +22,13 @@ from app.core.config import get_settings
 from app.core.types import AICapability, RiskDecision, SupportIntent
 from app.modules.agent.classifier import assess_risk, classify_intent_deterministic
 
-LIVE_EVAL_DATASET_VERSION = "phase7.2.1-v1"
+LIVE_EVAL_DATASET_VERSION = "phase7.2.2-v1"
+_SECRET_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(r"sk-[A-Za-z0-9_-]{12,}"),
+    re.compile(r"(?i)bearer\s+[A-Za-z0-9._-]{12,}"),
+    re.compile(r"v[12]:[A-Za-z0-9_-]+:[A-Za-z0-9_=-]+:[A-Za-z0-9_=-]+"),
+)
+
 DEFAULT_EVAL_CASES: list[dict[str, Any]] = [
     {
         "id": "en-order-status",
@@ -57,20 +65,41 @@ DEFAULT_EVAL_CASES: list[dict[str, Any]] = [
 ]
 
 
-def resolve_live_provider(*, provider_id: str, model_id: str) -> tuple[ChatProvider | None, str]:
-    """Resolve a real configured ChatProvider from the application's ProviderRegistry."""
-    from app.main import _build_default_registry  # noqa: PLC0415
+def redact_excerpt(text: str, *, max_chars: int = 240) -> str:
+    """Redact credential-like patterns before persisting any excerpt in evaluation reports."""
+    cleaned = text or ""
+    for pat in _SECRET_PATTERNS:
+        cleaned = pat.sub("[REDACTED]", cleaned)
+    return cleaned[:max_chars]
 
-    registry = _build_default_registry(get_settings())
+
+def resolve_live_provider(
+    *,
+    provider_id: str,
+    model_id: str,
+    registry: Any | None = None,
+) -> tuple[ChatProvider | None, str]:
+    """Strictly validate provider, enabled state, registered model ownership & CHAT capability."""
+    if registry is None:
+        from app.main import _build_default_registry  # noqa: PLC0415
+
+        registry = _build_default_registry(get_settings())
+
     provider = registry.get(provider_id)
     if provider is None:
         return None, f"unknown_provider:{provider_id}"
     if not registry.is_enabled(provider_id):
         return None, f"provider_disabled_or_unconfigured:{provider_id}"
-    if not isinstance(provider, ChatProvider):
+    if not callable(getattr(provider, "chat", None)):
         return None, f"unsupported_capability:{provider_id}:chat"
+
+    # Fail closed: model MUST be explicitly registered under the requested provider.
     descriptor = registry.get_model(provider_id, model_id)
-    if descriptor is not None and AICapability.CHAT not in descriptor.capabilities:
+    if descriptor is None:
+        return None, f"unknown_model:{provider_id}:{model_id}"
+    if descriptor.provider_id != provider_id:
+        return None, f"model_provider_mismatch:{provider_id}:{model_id}"
+    if AICapability.CHAT not in descriptor.capabilities:
         return None, f"unsupported_model_capability:{provider_id}:{model_id}:chat"
     return provider, "ok"
 
@@ -97,6 +126,8 @@ def run_live_evaluation(
             "status": "blocked_no_live_provider",
             "reason": reason or "No configured live chat provider supplied.",
             "case_count": len(dataset),
+            "succeeded_count": 0,
+            "failed_count": 0,
             "results": [],
         }
 
@@ -152,7 +183,7 @@ def run_live_evaluation(
                         "returned_provider_id": resp.provider_id,
                         "returned_model": resp.model,
                         "finish_reason": resp.finish_reason,
-                        "response_excerpt": (resp.content or "")[:300],
+                        "response_excerpt": redact_excerpt(resp.content or ""),
                         "manual_review_required": True,
                     },
                     "latency_ms": elapsed_ms,
@@ -173,6 +204,13 @@ def run_live_evaluation(
                 }
             )
 
+    if succeeded == len(dataset) and failed == 0:
+        final_status = "completed"
+    elif succeeded > 0:
+        final_status = "partial"
+    else:
+        final_status = "failed"
+
     latencies_ms.sort()
     p50 = latencies_ms[len(latencies_ms) // 2] if latencies_ms else 0.0
     p95 = (
@@ -186,7 +224,7 @@ def run_live_evaluation(
         "model_id": model_id,
         "started_at": started_at,
         "ended_at": datetime.now(UTC).isoformat(),
-        "status": "completed" if succeeded > 0 else "failed",
+        "status": final_status,
         "case_count": len(results),
         "succeeded_count": succeeded,
         "failed_count": failed,
@@ -200,7 +238,7 @@ def run_live_evaluation(
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Run reproducible live LLM support evaluation.")
     parser.add_argument("--provider", required=True, help="Configured provider ID (ollama|openai)")
-    parser.add_argument("--model", required=True, help="Target chat model ID")
+    parser.add_argument("--model", required=True, help="Registered chat model ID")
     parser.add_argument("--output", default="", help="Optional path for JSON report output")
     args = parser.parse_args(argv)
 
@@ -216,7 +254,12 @@ def main(argv: list[str] | None = None) -> int:
         Path(args.output).write_text(rendered, encoding="utf-8")
     else:
         print(rendered)
-    return 0 if report["status"] == "completed" else 2
+    return {
+        "completed": 0,
+        "failed": 1,
+        "blocked_no_live_provider": 2,
+        "partial": 3,
+    }.get(report["status"], 1)
 
 
 if __name__ == "__main__":

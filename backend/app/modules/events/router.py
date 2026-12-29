@@ -70,11 +70,26 @@ def stream_org_events(
 
     def _gen() -> Iterator[str]:
         if once:
-            events = bus.recent(
-                organization_id=org_id,
-                after_seq=resume_seq,
-                include_internal=include_internal,
-            )
+            if hasattr(bus, "recent_with_status"):
+                replay_res = bus.recent_with_status(
+                    organization_id=org_id,
+                    after_seq=resume_seq,
+                    include_internal=include_internal,
+                )
+                if replay_res.resync_required:
+                    yield _format_resync_sse(
+                        reason=replay_res.resync_reason or "retention_expired",
+                        last_delivered_seq=replay_res.last_delivered_seq,
+                        latest_known_seq=replay_res.latest_known_seq,
+                    )
+                    return
+                events = replay_res.events
+            else:
+                events = bus.recent(
+                    organization_id=org_id,
+                    after_seq=resume_seq,
+                    include_internal=include_internal,
+                )
             if not events:
                 yield ": heartbeat\n\n"
                 return

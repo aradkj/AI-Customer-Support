@@ -20,10 +20,31 @@ class _FakeRedis:
     def ping(self) -> bool:
         return True
 
+    def get(self, key: str) -> str | None:
+        val = self._counters.get(key)
+        return str(val) if val is not None else None
+
     def incr(self, key: str) -> int:
         val = self._counters.get(key, 0) + 1
         self._counters[key] = val
         return val
+
+    def eval(self, _script: str, numkeys: int, *keys_and_args: str) -> int:
+        seq_key, stream_key = keys_and_args[0], keys_and_args[1]
+        maxlen = int(keys_and_args[2])
+        seq = self.incr(seq_key)
+        self.xadd(
+            stream_key,
+            {
+                "seq": str(seq),
+                "event_type": keys_and_args[3],
+                "payload": keys_and_args[4],
+                "is_internal_only": keys_and_args[5],
+                "timestamp": keys_and_args[6],
+            },
+            maxlen=maxlen,
+        )
+        return seq
 
     def xadd(
         self,
