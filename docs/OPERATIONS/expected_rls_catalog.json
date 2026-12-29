@@ -1,0 +1,53 @@
+{
+  "schema_version": "phase7.2.3-v1",
+  "derived_from_migrations": [
+    "0002_phase1_core_tenant_auth",
+    "0003_phase2_documents_knowledge_rag",
+    "0004_phase3_providers_routing_usage",
+    "0005_phase4_conversations_agent",
+    "0006_phase5_ticketing_handoff",
+    "0007_phase5_1_ticket_counters",
+    "0008_phase6_integrations_events"
+  ],
+  "required_extensions": [
+    "vector"
+  ],
+  "tenant_tables": [
+    "organizations",
+    "organization_memberships",
+    "organization_invitations",
+    "audit_events",
+    "documents",
+    "document_versions",
+    "document_processing_jobs",
+    "knowledge_collections",
+    "collection_documents",
+    "document_chunks",
+    "chunk_embeddings",
+    "organization_ai_configs",
+    "ai_usage_events",
+    "embedding_reindex_jobs",
+    "conversations",
+    "conversation_messages",
+    "agent_executions",
+    "tickets",
+    "ticket_messages",
+    "ticket_assignment_history",
+    "ticket_escalations",
+    "ticket_counters",
+    "integration_instances",
+    "webhook_deliveries",
+    "webhook_replay_nonces"
+  ],
+  "required_policy_token": "current_setting('app.current_org_id'",
+  "row_count_tables": [
+    "organizations",
+    "organization_memberships",
+    "tickets",
+    "conversations",
+    "documents",
+    "integration_instances",
+    "webhook_deliveries",
+    "audit_events"
+  ]
+}

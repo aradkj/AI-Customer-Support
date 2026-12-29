@@ -194,6 +194,81 @@ jobs:
           fi
           exit $code
 
+      - name: Execute real PostgreSQL backup & isolated restore drill (pwsh + negative tests)
+        env:
+          PGHOST: localhost
+          PGPORT: "5432"
+          PGUSER: support
+          PGPASSWORD: support
+          PGDATABASE: support_platform_test
+        run: |
+          set -euo pipefail
+          which psql pg_dump pg_restore pwsh
+          mkdir -p /tmp/pg_backup_ci
+
+          # 1. Positive end-to-end drill with strict row counts & canonical 25-table RLS policy verification
+          pwsh -NoProfile -File ../scripts/verify_pg_backup_restore.ps1 \
+            -VerifyDbName support_platform_restore_verify_ci \
+            -BackupDir /tmp/pg_backup_ci \
+            -StrictRowCounts
+          DUMP_FILE=$(ls -t /tmp/pg_backup_ci/support-platform-*.dump | head -n 1)
+          test -s "$DUMP_FILE"
+          echo "VERIFIED: Positive drill passed; retained archive=$DUMP_FILE"
+
+          # Verify isolated verification DB was cleaned up & source DB still intact
+          test "$(psql -d postgres -tAc "SELECT COUNT(*) FROM pg_database WHERE datname='support_platform_restore_verify_ci'")" = "0"
+          test "$(psql -d support_platform_test -tAc "SELECT version_num FROM public.alembic_version LIMIT 1")" != ""
+
+          # 2. Negative: invalid VerifyDbName
+          if pwsh -NoProfile -File ../scripts/verify_pg_backup_restore.ps1 -VerifyDbName "bad_db_name" -BackupDir /tmp/pg_backup_ci; then
+            echo "::error::Invalid VerifyDbName unexpectedly succeeded"
+            exit 1
+          fi
+
+          # 3. Negative: source/target DB collision
+          if PGDATABASE=support_platform_restore_verify_ci pwsh -NoProfile -File ../scripts/verify_pg_backup_restore.ps1 -VerifyDbName support_platform_restore_verify_ci -BackupDir /tmp/pg_backup_ci; then
+            echo "::error::Source/target collision unexpectedly succeeded"
+            exit 1
+          fi
+
+          # 4. Negative: existing verification DB must NOT be overwritten or dropped
+          psql -d postgres -v ON_ERROR_STOP=1 -c "CREATE DATABASE support_platform_restore_verify_exist;"
+          if pwsh -NoProfile -File ../scripts/verify_pg_backup_restore.ps1 -VerifyDbName support_platform_restore_verify_exist -BackupDir /tmp/pg_backup_ci; then
+            echo "::error::Existing verification DB unexpectedly succeeded"
+            exit 1
+          fi
+          test "$(psql -d postgres -tAc "SELECT COUNT(*) FROM pg_database WHERE datname='support_platform_restore_verify_exist'")" = "1"
+          psql -d postgres -v ON_ERROR_STOP=1 -c "DROP DATABASE support_platform_restore_verify_exist;"
+
+          # 5. Negative: missing PGDATABASE
+          if env -u PGDATABASE pwsh -NoProfile -File ../scripts/verify_pg_backup_restore.ps1 -BackupDir /tmp/pg_backup_ci; then
+            echo "::error::Missing PGDATABASE unexpectedly succeeded"
+            exit 1
+          fi
+
+          # 6. Negative: corrupt backup archive rejected
+          echo "not-a-valid-pg-dump" > /tmp/pg_backup_ci/corrupt.dump
+          if pwsh -NoProfile -File ../scripts/verify_pg_backup_restore.ps1 \
+            -VerifyDbName support_platform_restore_verify_corrupt \
+            -BackupFileToRestore /tmp/pg_backup_ci/corrupt.dump \
+            -BackupDir /tmp/pg_backup_ci; then
+            echo "::error::Corrupt archive unexpectedly succeeded"
+            exit 1
+          fi
+
+          # 7. Negative: tampered unsafe permissive USING(true) policy detected on restored DB
+          psql -d postgres -v ON_ERROR_STOP=1 -c "CREATE DATABASE support_platform_tamper_src;"
+          pg_restore --no-owner --no-privileges --dbname=support_platform_tamper_src "$DUMP_FILE"
+          psql -d support_platform_tamper_src -v ON_ERROR_STOP=1 -c "CREATE POLICY unsafe_open_bypass ON public.organizations FOR SELECT USING (true);"
+          if PGDATABASE=support_platform_tamper_src pwsh -NoProfile -File ../scripts/verify_pg_backup_restore.ps1 \
+            -VerifyDbName support_platform_restore_verify_tamper \
+            -BackupDir /tmp/pg_backup_ci; then
+            echo "::error::Tampered USING(true) RLS policy unexpectedly passed verification"
+            exit 1
+          fi
+          psql -d postgres -v ON_ERROR_STOP=1 -c "DROP DATABASE support_platform_tamper_src;"
+          echo "VERIFIED: All PostgreSQL backup/restore positive & negative CI tests passed."
+
   frontend:
     name: Frontend (Typecheck & Build)
     runs-on: ubuntu-latest

@@ -10,7 +10,19 @@ import threading
 import time
 from collections import defaultdict, deque
 from dataclasses import dataclass
+from enum import StrEnum
 from typing import Any, Protocol
+
+
+class ReplayStatus(StrEnum):
+    """Versioned replay contract status shared by in-memory and Redis EventBus backends."""
+
+    COMPLETE = "complete"
+    EMPTY = "empty"
+    RETENTION_EXPIRED = "retention_expired"
+    CURSOR_AHEAD = "cursor_ahead"
+    INVALID_CURSOR = "invalid_cursor"
+    REPLAY_LIMIT_EXCEEDED = "replay_limit_exceeded"
 
 
 @dataclass(frozen=True)
@@ -21,6 +33,19 @@ class OrgEvent:
     payload: dict[str, Any]
     is_internal_only: bool
     timestamp: float
+
+
+@dataclass(frozen=True)
+class ReplayResult:
+    """Explicit replay outcome allowing callers to distinguish complete vs resync."""
+
+    events: list[OrgEvent]
+    resync_required: bool
+    resync_reason: str | None
+    last_delivered_seq: int
+    latest_known_seq: int
+    status: ReplayStatus = ReplayStatus.COMPLETE
+    schema_version: str = "v1"
 
 
 class EventSubscription:
@@ -162,6 +187,96 @@ class InMemoryEventBus:
                 sub.push(ev)
         return ev
 
+    def recent_with_status(
+        self,
+        *,
+        organization_id: str,
+        after_seq: int = 0,
+        include_internal: bool = False,
+        limit: int = 50,
+    ) -> ReplayResult:
+        if after_seq < 0:
+            return ReplayResult(
+                events=[],
+                resync_required=True,
+                resync_reason=ReplayStatus.INVALID_CURSOR.value,
+                last_delivered_seq=0,
+                latest_known_seq=0,
+                status=ReplayStatus.INVALID_CURSOR,
+            )
+        with self._lock:
+            buf = self._buffers.get(organization_id)
+            latest_global = self._seq
+            if not buf:
+                if after_seq > latest_global:
+                    return ReplayResult(
+                        events=[],
+                        resync_required=True,
+                        resync_reason=ReplayStatus.CURSOR_AHEAD.value,
+                        last_delivered_seq=after_seq,
+                        latest_known_seq=latest_global,
+                        status=ReplayStatus.CURSOR_AHEAD,
+                    )
+                return ReplayResult(
+                    events=[],
+                    resync_required=False,
+                    resync_reason=None,
+                    last_delivered_seq=after_seq,
+                    latest_known_seq=latest_global,
+                    status=ReplayStatus.EMPTY,
+                )
+            oldest_seq = buf[0].seq
+            latest_seq = max(latest_global, buf[-1].seq)
+            if after_seq > latest_seq:
+                return ReplayResult(
+                    events=[],
+                    resync_required=True,
+                    resync_reason=ReplayStatus.CURSOR_AHEAD.value,
+                    last_delivered_seq=after_seq,
+                    latest_known_seq=latest_seq,
+                    status=ReplayStatus.CURSOR_AHEAD,
+                )
+            if after_seq > 0 and after_seq < oldest_seq - 1:
+                return ReplayResult(
+                    events=[],
+                    resync_required=True,
+                    resync_reason=ReplayStatus.RETENTION_EXPIRED.value,
+                    last_delivered_seq=after_seq,
+                    latest_known_seq=latest_seq,
+                    status=ReplayStatus.RETENTION_EXPIRED,
+                )
+            items = [
+                ev
+                for ev in buf
+                if ev.seq > after_seq and (include_internal or not ev.is_internal_only)
+            ]
+            if len(items) > limit:
+                return ReplayResult(
+                    events=[],
+                    resync_required=True,
+                    resync_reason=ReplayStatus.REPLAY_LIMIT_EXCEEDED.value,
+                    last_delivered_seq=after_seq,
+                    latest_known_seq=latest_seq,
+                    status=ReplayStatus.REPLAY_LIMIT_EXCEEDED,
+                )
+            if not items:
+                return ReplayResult(
+                    events=[],
+                    resync_required=False,
+                    resync_reason=None,
+                    last_delivered_seq=after_seq,
+                    latest_known_seq=latest_seq,
+                    status=ReplayStatus.EMPTY,
+                )
+            return ReplayResult(
+                events=items,
+                resync_required=False,
+                resync_reason=None,
+                last_delivered_seq=items[-1].seq,
+                latest_known_seq=latest_seq,
+                status=ReplayStatus.COMPLETE,
+            )
+
     def recent(
         self,
         *,
@@ -170,16 +285,12 @@ class InMemoryEventBus:
         include_internal: bool = False,
         limit: int = 50,
     ) -> list[OrgEvent]:
-        with self._lock:
-            buf = self._buffers.get(organization_id)
-            if not buf:
-                return []
-            items = [
-                ev
-                for ev in buf
-                if ev.seq > after_seq and (include_internal or not ev.is_internal_only)
-            ]
-            return items[-limit:]
+        return self.recent_with_status(
+            organization_id=organization_id,
+            after_seq=after_seq,
+            include_internal=include_internal,
+            limit=limit,
+        ).events
 
     def subscribe(
         self,

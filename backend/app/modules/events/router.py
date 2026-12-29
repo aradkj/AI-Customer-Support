@@ -1,17 +1,28 @@
-"""Tenant-scoped authenticated streaming Server-Sent Events (SSE) endpoint."""
+"""Tenant-scoped authenticated streaming Server-Sent Events (SSE) endpoint.
+
+Phase 7.2.3 replay contract:
+- Both ``once=true`` and persistent SSE streaming enforce identical cursor validation,
+  retention expiration detection, future-cursor detection, replay-limit detection, and
+  internal-event filtering.
+- Malformed ``Last-Event-ID`` headers never fail open — they emit a versioned
+  ``resync_required`` control event with ``status="invalid_cursor"``.
+"""
 
 import json
+import re
 import time
 from collections.abc import Iterator
 
 from fastapi import APIRouter, Depends, Header, Query, Request
 from fastapi.responses import StreamingResponse
 
-from app.modules.events.bus import EventBus, OrgEvent
+from app.modules.events.bus import EventBus, OrgEvent, ReplayStatus
 from app.modules.organizations.dependencies import OrgAccessContext, require_org_permission
 from app.modules.organizations.permissions import Permission, has_permission
 
 router = APIRouter(prefix="/organizations/{org_id}/events", tags=["events"])
+
+_NON_NEGATIVE_INT_RE = re.compile(r"^\d+$")
 
 
 def get_event_bus(request: Request) -> EventBus:
@@ -36,10 +47,12 @@ def _format_resync_sse(
     reason: str,
     last_delivered_seq: int,
     latest_known_seq: int,
+    status: str | None = None,
 ) -> str:
     data = json.dumps(
         {
             "schema_version": "v1",
+            "status": status or reason,
             "reason": reason,
             "last_delivered_seq": last_delivered_seq,
             "latest_known_seq": latest_known_seq,
@@ -47,6 +60,16 @@ def _format_resync_sse(
         }
     )
     return f"event: resync_required\ndata: {data}\n\n"
+
+
+def _resolve_resume_cursor(after_seq: int, last_event_id: str | None) -> tuple[int, bool]:
+    """Validate and resolve the effective resume cursor. Returns ``(cursor, is_valid)``."""
+    if last_event_id is not None and last_event_id.strip() != "":
+        raw = last_event_id.strip()
+        if not _NON_NEGATIVE_INT_RE.match(raw):
+            return 0, False
+        return max(after_seq, int(raw)), True
+    return after_seq, True
 
 
 @router.get(
@@ -62,13 +85,20 @@ def stream_org_events(
     ctx: OrgAccessContext = Depends(require_org_permission(Permission.ORG_READ)),
     bus: EventBus = Depends(get_event_bus),
 ) -> StreamingResponse:
-    resume_seq = after_seq
-    if last_event_id and last_event_id.strip().isdigit():
-        resume_seq = max(resume_seq, int(last_event_id.strip()))
+    resume_seq, cursor_valid = _resolve_resume_cursor(after_seq, last_event_id)
     include_internal = has_permission(ctx.role, Permission.TICKET_READ)
     org_id = ctx.organization.id
 
     def _gen() -> Iterator[str]:
+        if not cursor_valid:
+            yield _format_resync_sse(
+                status=ReplayStatus.INVALID_CURSOR.value,
+                reason=ReplayStatus.INVALID_CURSOR.value,
+                last_delivered_seq=0,
+                latest_known_seq=0,
+            )
+            return
+
         if once:
             if hasattr(bus, "recent_with_status"):
                 replay_res = bus.recent_with_status(
@@ -78,7 +108,8 @@ def stream_org_events(
                 )
                 if replay_res.resync_required:
                     yield _format_resync_sse(
-                        reason=replay_res.resync_reason or "retention_expired",
+                        status=replay_res.status.value,
+                        reason=replay_res.resync_reason or ReplayStatus.RETENTION_EXPIRED.value,
                         last_delivered_seq=replay_res.last_delivered_seq,
                         latest_known_seq=replay_res.latest_known_seq,
                     )
@@ -107,16 +138,24 @@ def stream_org_events(
         last_hb = time.monotonic()
         try:
             if sub.resync_required:
+                reason = sub.resync_reason or "queue_overflow"
                 yield _format_resync_sse(
-                    reason=sub.resync_reason or "queue_overflow",
+                    status=getattr(sub, "resync_status", ReplayStatus.RETENTION_EXPIRED).value
+                    if hasattr(sub, "resync_status")
+                    else reason,
+                    reason=reason,
                     last_delivered_seq=last_delivered_seq,
                     latest_known_seq=sub.latest_known_seq,
                 )
                 return
             while True:
                 if sub.resync_required:
+                    reason = sub.resync_reason or "queue_overflow"
                     yield _format_resync_sse(
-                        reason=sub.resync_reason or "queue_overflow",
+                        status=getattr(sub, "resync_status", ReplayStatus.RETENTION_EXPIRED).value
+                        if hasattr(sub, "resync_status")
+                        else reason,
+                        reason=reason,
                         last_delivered_seq=last_delivered_seq,
                         latest_known_seq=sub.latest_known_seq,
                     )

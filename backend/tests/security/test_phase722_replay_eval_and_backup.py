@@ -40,8 +40,10 @@ class _GapRedis:
         self._counters[key] = val
         return val
 
-    def eval(self, _script: str, _numkeys: int, *args: str) -> int:
+    def eval(self, script: str, _numkeys: int, *args: str) -> Any:
         seq_key, stream_key = args[0], args[1]
+        if "XRANGE" in script:
+            return [self._counters.get(seq_key, 0), list(self._streams.get(stream_key, []))]
         seq = self.incr(seq_key)
         stream = self._streams.setdefault(stream_key, [])
         stream.append(
@@ -226,7 +228,8 @@ def test_live_eval_strict_model_allowlist_partial_status_and_redaction() -> None
         model_id="chat-ok",
     )
     assert partial_res["status"] == "partial"
-    assert partial_res["succeeded_count"] == 3
+    assert partial_res["execution_status"] == "partial"
+    assert partial_res["succeeded_count"] == 8
     assert partial_res["failed_count"] == 1
 
     # Redaction strips API keys & bearer tokens
@@ -239,10 +242,20 @@ def test_live_eval_strict_model_allowlist_partial_status_and_redaction() -> None
 
 @pytest.mark.unit
 def test_backup_script_checks_all_25_rls_tables_and_exact_revision() -> None:
-    script = Path(__file__).resolve().parents[3] / "scripts" / "verify_pg_backup_restore.ps1"
+    import json
+
+    repo_root = Path(__file__).resolve().parents[3]
+    script = repo_root / "scripts" / "verify_pg_backup_restore.ps1"
+    manifest_path = repo_root / "docs" / "OPERATIONS" / "expected_rls_catalog.json"
     content = script.read_text(encoding="utf-8")
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+
     assert "$dstRev -ne $srcRev" in content
+    assert "$srcRevAfter -ne $srcRev" in content
     assert "pg_policies" in content
+    assert "expected_rls_catalog.json" in content
+    assert "unsafe permissive" in content
+    assert len(manifest["tenant_tables"]) == 25
     for tbl in (
         "organizations",
         "organization_memberships",
@@ -270,4 +283,4 @@ def test_backup_script_checks_all_25_rls_tables_and_exact_revision() -> None:
         "webhook_deliveries",
         "webhook_replay_nonces",
     ):
-        assert f"public.{tbl}" in content
+        assert tbl in manifest["tenant_tables"]

@@ -29,8 +29,10 @@ class _FakeRedis:
         self._counters[key] = val
         return val
 
-    def eval(self, _script: str, numkeys: int, *keys_and_args: str) -> int:
+    def eval(self, script: str, numkeys: int, *keys_and_args: str) -> Any:
         seq_key, stream_key = keys_and_args[0], keys_and_args[1]
+        if "XRANGE" in script:
+            return [self._counters.get(seq_key, 0), list(self._streams.get(stream_key, []))]
         maxlen = int(keys_and_args[2])
         seq = self.incr(seq_key)
         self.xadd(
@@ -189,9 +191,10 @@ def test_live_eval_runner_honest_blocked_and_completed_reports() -> None:
         model_id="mock-model",
     )
     assert completed["status"] == "completed"
-    assert completed["case_count"] == 4
-    assert completed["succeeded_count"] == 4
-    assert completed["total_tokens"] == 60
+    assert completed["execution_status"] == "completed"
+    assert completed["case_count"] == 9
+    assert completed["succeeded_count"] == 9
+    assert completed["total_tokens"] == 135
     assert all(
         r["deterministic_classifier"]["intent_match"]
         and r["deterministic_classifier"]["risk_match"]
