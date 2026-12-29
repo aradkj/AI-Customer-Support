@@ -40,17 +40,26 @@ class EventSubscription:
         self.queue: queue.Queue[OrgEvent] = queue.Queue(maxsize=max_queue_size)
         self.dropped_count = 0
         self.resync_required = False
+        self.resync_reason: str | None = None
+        self.latest_known_seq = 0
         self.closed = False
         self._last_seq = 0
         self._push_lock = threading.Lock()
 
     def push(self, event: OrgEvent) -> None:
+        """Enqueue event strictly non-blocking. Lock order: bus._lock -> sub._push_lock."""
         if self.closed:
             return
         if event.is_internal_only and not self.include_internal:
             return
         with self._push_lock:
+            if event.seq > self.latest_known_seq:
+                self.latest_known_seq = event.seq
             if event.seq <= self._last_seq:
+                # Never silently swallow out-of-order / duplicate sequence anomalies.
+                self.resync_required = True
+                if self.resync_reason is None:
+                    self.resync_reason = "sequence_gap"
                 return
             try:
                 self.queue.put_nowait(event)
@@ -61,6 +70,7 @@ class EventSubscription:
                     self.queue.get_nowait()
                     self.dropped_count += 1
                     self.resync_required = True
+                    self.resync_reason = "queue_overflow"
                 except queue.Empty:
                     pass
                 try:
@@ -69,6 +79,7 @@ class EventSubscription:
                 except queue.Full:
                     self.dropped_count += 1
                     self.resync_required = True
+                    self.resync_reason = "queue_overflow"
 
     def get(self, timeout: float = 1.0) -> OrgEvent | None:
         try:
@@ -129,6 +140,13 @@ class InMemoryEventBus:
         payload: dict[str, Any],
         is_internal_only: bool = False,
     ) -> OrgEvent:
+        """Allocate sequence number and fan out atomically under ``self._lock``.
+
+        ``sub.push()`` is strictly non-blocking (``queue.put_nowait``), so no network
+        or slow I/O occurs under the lock. Lock acquisition order is always
+        ``bus._lock -> sub._push_lock``, preventing deadlocks and guaranteeing
+        concurrent publishers cannot deliver sequence numbers out of order.
+        """
         with self._lock:
             self._seq += 1
             ev = OrgEvent(
@@ -140,9 +158,8 @@ class InMemoryEventBus:
                 timestamp=time.time(),
             )
             self._buffers[organization_id].append(ev)
-            subs = list(self._subs.get(organization_id, ()))
-        for sub in subs:
-            sub.push(ev)
+            for sub in self._subs.get(organization_id, ()):
+                sub.push(ev)
         return ev
 
     def recent(
@@ -189,6 +206,8 @@ class InMemoryEventBus:
             if len(replay) > max_queue_size:
                 sub.dropped_count += len(replay) - max_queue_size
                 sub.resync_required = True
+                sub.resync_reason = "queue_overflow"
+                sub.latest_known_seq = max(sub.latest_known_seq, replay[-1].seq)
                 replay = replay[-max_queue_size:]
             for ev in replay:
                 sub.push(ev)

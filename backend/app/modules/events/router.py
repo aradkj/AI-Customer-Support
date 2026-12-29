@@ -31,6 +31,24 @@ def _format_sse(ev: OrgEvent) -> str:
     return f"id: {ev.seq}\nevent: {ev.event_type}\ndata: {data}\n\n"
 
 
+def _format_resync_sse(
+    *,
+    reason: str,
+    last_delivered_seq: int,
+    latest_known_seq: int,
+) -> str:
+    data = json.dumps(
+        {
+            "schema_version": "v1",
+            "reason": reason,
+            "last_delivered_seq": last_delivered_seq,
+            "latest_known_seq": latest_known_seq,
+            "recommended_action": "fetch_snapshot",
+        }
+    )
+    return f"event: resync_required\ndata: {data}\n\n"
+
+
 @router.get(
     "/stream",
     summary="Live tenant-scoped SSE event stream with Last-Event-ID replay & heartbeats",
@@ -70,12 +88,28 @@ def stream_org_events(
             include_internal=include_internal,
         )
         sent = 0
+        last_delivered_seq = resume_seq
         last_hb = time.monotonic()
         try:
+            if sub.resync_required:
+                yield _format_resync_sse(
+                    reason=sub.resync_reason or "queue_overflow",
+                    last_delivered_seq=last_delivered_seq,
+                    latest_known_seq=sub.latest_known_seq,
+                )
+                return
             while True:
+                if sub.resync_required:
+                    yield _format_resync_sse(
+                        reason=sub.resync_reason or "queue_overflow",
+                        last_delivered_seq=last_delivered_seq,
+                        latest_known_seq=sub.latest_known_seq,
+                    )
+                    return
                 ev = sub.get(timeout=min(heartbeat_seconds, 1.0))
                 if ev is not None:
                     yield _format_sse(ev)
+                    last_delivered_seq = ev.seq
                     sent += 1
                     last_hb = time.monotonic()
                     if max_events is not None and sent >= max_events:

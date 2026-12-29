@@ -399,6 +399,7 @@ class IntegrationService:
         ts = str(int(time.time()))
         headers = {
             "Content-Type": "application/json",
+            "Accept-Encoding": "identity",
             "X-Webhook-Timestamp": ts,
             "X-Idempotency-Key": delivery.idempotency_key,
         }
@@ -424,19 +425,24 @@ class IntegrationService:
 
         status_code: int | None = None
         response_too_large = False
+        unsupported_encoding: str | None = None
         try:
             with client.stream("POST", target.url, content=body, headers=headers) as resp:
                 status_code = resp.status_code
+                encoding = (resp.headers.get("Content-Encoding") or "").strip().lower()
+                if encoding and encoding != "identity":
+                    unsupported_encoding = encoding[:32]
                 cl_raw = resp.headers.get("Content-Length")
-                if cl_raw is not None:
+                if unsupported_encoding is None and cl_raw is not None:
                     try:
                         if int(cl_raw) > max_resp_bytes:
                             response_too_large = True
                     except ValueError:
                         pass
-                if not response_too_large:
+                if unsupported_encoding is None and not response_too_large:
                     received = 0
-                    for chunk in resp.iter_bytes():
+                    # Use iter_raw() so HTTPX NEVER transparently decompresses gzip/br/deflate.
+                    for chunk in resp.iter_raw():
                         received += len(chunk)
                         if received > max_resp_bytes:
                             response_too_large = True
@@ -446,7 +452,17 @@ class IntegrationService:
                 client.close()
 
         delivery.http_status = status_code
-        if response_too_large:
+        if unsupported_encoding is not None:
+            exhausted = delivery.attempts >= delivery.max_attempts
+            delivery.status = "failed"
+            delivery.last_error = f"unsupported_content_encoding ({unsupported_encoding})"
+            delivery.terminal_failure = exhausted
+            delivery.next_retry_at = (
+                None if exhausted else self._compute_backoff_at(delivery.attempts)
+            )
+            inst.last_health_state = "degraded"
+            inst.last_error = delivery.last_error
+        elif response_too_large:
             exhausted = delivery.attempts >= delivery.max_attempts
             delivery.status = "failed"
             delivery.last_error = f"outbound_response_too_large (limit={max_resp_bytes}B)"
