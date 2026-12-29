@@ -61,7 +61,7 @@ $dumpFile = if ($BackupFileToRestore) { $BackupFileToRestore } else { Join-Path 
 $createdVerifyDb = $false
 
 Write-Host "1. Capturing source Alembic revision"
-$srcRev = (psql --dbname="$env:PGDATABASE" -v ON_ERROR_STOP=1 -tAc "SELECT version_num FROM public.alembic_version LIMIT 1").Trim()
+$srcRev = ([string](psql --dbname="$env:PGDATABASE" -v ON_ERROR_STOP=1 -tAc "SELECT version_num FROM public.alembic_version LIMIT 1")).Trim()
 if ($LASTEXITCODE -ne 0 -or -not $srcRev) {
     throw "Failed to read source alembic_version revision."
 }
@@ -69,7 +69,7 @@ if ($LASTEXITCODE -ne 0 -or -not $srcRev) {
 $srcCounts = @{}
 Write-Host "2. Capturing representative source row counts"
 foreach ($rtbl in $rowCountTables) {
-    $cnt = (psql --dbname="$env:PGDATABASE" -v ON_ERROR_STOP=1 -tAc "SELECT COUNT(*) FROM public.""$rtbl""").Trim()
+    $cnt = ([string](psql --dbname="$env:PGDATABASE" -v ON_ERROR_STOP=1 -tAc "SELECT COUNT(*) FROM public.""$rtbl""")).Trim()
     if ($LASTEXITCODE -ne 0) { throw "Failed to count source rows for public.$rtbl" }
     $srcCounts[$rtbl] = [int64]$cnt
 }
@@ -83,7 +83,7 @@ if (-not $BackupFileToRestore) {
     }
 
     Write-Host "3b. Checking source Alembic revision drift after pg_dump"
-    $srcRevAfter = (psql --dbname="$env:PGDATABASE" -v ON_ERROR_STOP=1 -tAc "SELECT version_num FROM public.alembic_version LIMIT 1").Trim()
+    $srcRevAfter = ([string](psql --dbname="$env:PGDATABASE" -v ON_ERROR_STOP=1 -tAc "SELECT version_num FROM public.alembic_version LIMIT 1")).Trim()
     if ($LASTEXITCODE -ne 0 -or $srcRevAfter -ne $srcRev) {
         throw "Source Alembic revision drifted during backup: before='$srcRev' after='$srcRevAfter'"
     }
@@ -101,7 +101,7 @@ if ($LASTEXITCODE -ne 0) { throw "pg_restore --list failed with exit code $LASTE
 
 try {
     Write-Host "5. Creating isolated verification database: $VerifyDbName"
-    $exists = (psql --dbname="postgres" -v ON_ERROR_STOP=1 -tAc "SELECT 1 FROM pg_database WHERE datname = '$VerifyDbName'").Trim()
+    $exists = ([string](psql --dbname="postgres" -v ON_ERROR_STOP=1 -tAc "SELECT 1 FROM pg_database WHERE datname = '$VerifyDbName'")).Trim()
     if ($LASTEXITCODE -ne 0) { throw "Failed to query pg_database." }
     if ($exists -eq "1") {
         throw "Verification database '$VerifyDbName' already exists; refusing to overwrite."
@@ -115,7 +115,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "pg_restore failed with exit code $LASTEXITCODE" }
 
     Write-Host "7. Asserting exact Alembic revision equality"
-    $dstRev = (psql --dbname="$VerifyDbName" -v ON_ERROR_STOP=1 -tAc "SELECT version_num FROM public.alembic_version LIMIT 1").Trim()
+    $dstRev = ([string](psql --dbname="$VerifyDbName" -v ON_ERROR_STOP=1 -tAc "SELECT version_num FROM public.alembic_version LIMIT 1")).Trim()
     if ($LASTEXITCODE -ne 0 -or $dstRev -ne $srcRev) {
         throw "Restored Alembic revision mismatch: source='$srcRev' restored='$dstRev'"
     }
@@ -195,7 +195,7 @@ END `$`$;
 
     Write-Host "9. Comparing representative row counts (note: exact equality requires quiet source writes)"
     foreach ($rtbl in $rowCountTables) {
-        $dstCnt = [int64](psql --dbname="$VerifyDbName" -v ON_ERROR_STOP=1 -tAc "SELECT COUNT(*) FROM public.""$rtbl""").Trim()
+        $dstCnt = [int64]([string](psql --dbname="$VerifyDbName" -v ON_ERROR_STOP=1 -tAc "SELECT COUNT(*) FROM public.""$rtbl""")).Trim()
         if ($LASTEXITCODE -ne 0) { throw "Failed to count restored rows for public.$rtbl" }
         Write-Host ("   public.{0}: source={1} restored={2}" -f $rtbl, $srcCounts[$rtbl], $dstCnt)
         if ($StrictRowCounts -and $dstCnt -ne $srcCounts[$rtbl]) {
