@@ -413,17 +413,50 @@ class IntegrationService:
                 secret=raw_secret, timestamp=ts, body=body
             )
 
+        max_resp_bytes = get_settings().webhook_max_response_bytes
+        client: httpx.Client
+        owns_client = False
         if http_client is not None:
-            resp = http_client.post(target.url, content=body, headers=headers)
+            client = http_client
         else:
             client, _backend = create_pinned_http_client(target, timeout=5.0)
-            try:
-                resp = client.post(target.url, content=body, headers=headers)
-            finally:
+            owns_client = True
+
+        status_code: int | None = None
+        response_too_large = False
+        try:
+            with client.stream("POST", target.url, content=body, headers=headers) as resp:
+                status_code = resp.status_code
+                cl_raw = resp.headers.get("Content-Length")
+                if cl_raw is not None:
+                    try:
+                        if int(cl_raw) > max_resp_bytes:
+                            response_too_large = True
+                    except ValueError:
+                        pass
+                if not response_too_large:
+                    received = 0
+                    for chunk in resp.iter_bytes():
+                        received += len(chunk)
+                        if received > max_resp_bytes:
+                            response_too_large = True
+                            break
+        finally:
+            if owns_client:
                 client.close()
 
-        delivery.http_status = resp.status_code
-        if 200 <= resp.status_code < 300:
+        delivery.http_status = status_code
+        if response_too_large:
+            exhausted = delivery.attempts >= delivery.max_attempts
+            delivery.status = "failed"
+            delivery.last_error = f"outbound_response_too_large (limit={max_resp_bytes}B)"
+            delivery.terminal_failure = exhausted
+            delivery.next_retry_at = (
+                None if exhausted else self._compute_backoff_at(delivery.attempts)
+            )
+            inst.last_health_state = "degraded"
+            inst.last_error = delivery.last_error
+        elif status_code is not None and 200 <= status_code < 300:
             delivery.status = "delivered"
             delivery.delivered_at = _utc_now()
             delivery.next_retry_at = None
@@ -432,11 +465,12 @@ class IntegrationService:
             inst.last_health_state = "healthy"
             inst.last_error = None
         else:
+            code = status_code or 0
             # 4xx (except 408/429) are typically non-retryable client config errors.
-            permanent_http = 400 <= resp.status_code < 500 and resp.status_code not in {408, 429}
+            permanent_http = 400 <= code < 500 and code not in {408, 429}
             exhausted = delivery.attempts >= delivery.max_attempts
             delivery.status = "failed"
-            delivery.last_error = f"HTTP {resp.status_code}"
+            delivery.last_error = f"HTTP {code}"
             delivery.terminal_failure = permanent_http or exhausted
             delivery.next_retry_at = (
                 None if delivery.terminal_failure else self._compute_backoff_at(delivery.attempts)

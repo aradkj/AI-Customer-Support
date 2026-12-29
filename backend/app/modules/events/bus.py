@@ -39,26 +39,36 @@ class EventSubscription:
         self.include_internal = include_internal
         self.queue: queue.Queue[OrgEvent] = queue.Queue(maxsize=max_queue_size)
         self.dropped_count = 0
+        self.resync_required = False
         self.closed = False
+        self._last_seq = 0
+        self._push_lock = threading.Lock()
 
     def push(self, event: OrgEvent) -> None:
         if self.closed:
             return
         if event.is_internal_only and not self.include_internal:
             return
-        try:
-            self.queue.put_nowait(event)
-        except queue.Full:
-            # Drop oldest event so slow consumers never cause unbounded memory growth.
-            try:
-                self.queue.get_nowait()
-                self.dropped_count += 1
-            except queue.Empty:
-                pass
+        with self._push_lock:
+            if event.seq <= self._last_seq:
+                return
             try:
                 self.queue.put_nowait(event)
+                self._last_seq = event.seq
             except queue.Full:
-                self.dropped_count += 1
+                # Drop oldest event so slow consumers never cause unbounded memory growth.
+                try:
+                    self.queue.get_nowait()
+                    self.dropped_count += 1
+                    self.resync_required = True
+                except queue.Empty:
+                    pass
+                try:
+                    self.queue.put_nowait(event)
+                    self._last_seq = event.seq
+                except queue.Full:
+                    self.dropped_count += 1
+                    self.resync_required = True
 
     def get(self, timeout: float = 1.0) -> OrgEvent | None:
         try:
@@ -168,15 +178,21 @@ class InMemoryEventBus:
             include_internal=include_internal,
             max_queue_size=max_queue_size,
         )
+        # Push replay AND register subscriber atomically under self._lock so no concurrent
+        # publish() can interleave a newer event ahead of older replayed events.
         with self._lock:
             replay = [
                 ev
                 for ev in self._buffers.get(organization_id, ())
                 if ev.seq > after_seq and (include_internal or not ev.is_internal_only)
             ]
+            if len(replay) > max_queue_size:
+                sub.dropped_count += len(replay) - max_queue_size
+                sub.resync_required = True
+                replay = replay[-max_queue_size:]
+            for ev in replay:
+                sub.push(ev)
             self._subs[organization_id].append(sub)
-        for ev in replay[-max_queue_size:]:
-            sub.push(ev)
         return sub
 
     def _unsubscribe(self, sub: EventSubscription) -> None:
@@ -190,6 +206,10 @@ class InMemoryEventBus:
     def subscriber_count(self, organization_id: str) -> int:
         with self._lock:
             return len(self._subs.get(organization_id, ()))
+
+    def total_subscriber_count(self) -> int:
+        with self._lock:
+            return sum(len(lst) for lst in self._subs.values())
 
 
 org_event_bus = InMemoryEventBus()

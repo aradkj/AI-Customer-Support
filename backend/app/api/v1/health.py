@@ -5,6 +5,8 @@ from pydantic import BaseModel
 
 from app import __version__
 from app.core.database import check_database_connectivity
+from app.core.metrics import app_metrics
+from app.modules.events.bus import org_event_bus
 
 router = APIRouter(tags=["health"])
 
@@ -41,6 +43,12 @@ async def ready(request: Request, response: Response) -> ReadinessResponse:
     db_ok, db_detail = check_database_connectivity(request.app.state.engine)
     deps = {
         "database": DependencyStatus(status="ok" if db_ok else "unavailable", detail=db_detail),
+        "event_bus": DependencyStatus(
+            status="ok",
+            detail=(
+                f"in_memory (single-worker; subscribers={org_event_bus.total_subscriber_count()})"
+            ),
+        ),
     }
     overall = "ok" if db_ok else "degraded"
     if not db_ok:
@@ -50,3 +58,8 @@ async def ready(request: Request, response: Response) -> ReadinessResponse:
         version=__version__,
         dependencies=deps,
     )
+
+
+@router.get("/metrics", summary="Bounded-cardinality operational metrics snapshot")
+async def metrics() -> dict[str, object]:
+    return app_metrics.snapshot(sse_active_subscribers=org_event_bus.total_subscriber_count())

@@ -23,6 +23,7 @@ from app.core.config import Settings, get_settings
 from app.core.database import build_engine, build_session_factory
 from app.core.errors import register_exception_handlers
 from app.core.logging import configure_logging, request_id_ctx
+from app.core.metrics import app_metrics
 from app.core.rate_limit import InMemoryRateLimiter
 from app.core.types import AICapability, ProviderLocality
 from app.infrastructure.storage import LocalFilesystemStorage, StorageBackend
@@ -177,7 +178,15 @@ def create_app(
         try:
             response = await call_next(request)
             duration_ms = round((time.perf_counter() - start) * 1000, 2)
+            app_metrics.record_http_request(
+                method=request.method,
+                status_code=response.status_code,
+                duration_ms=duration_ms,
+            )
             response.headers["X-Request-ID"] = req_id
+            response.headers.setdefault("X-Content-Type-Options", "nosniff")
+            response.headers.setdefault("X-Frame-Options", "DENY")
+            response.headers.setdefault("Referrer-Policy", "no-referrer")
             logger.info(
                 "HTTP request handled",
                 extra={
