@@ -1,50 +1,95 @@
-<#
+﻿<#
 .SYNOPSIS
-    Reproducible PostgreSQL custom-format backup & isolated restore verification drill.
+    Secure PostgreSQL custom-format backup & isolated restore verification drill.
 .DESCRIPTION
     Requires pg_dump, pg_restore, and psql on PATH.
-    Reads DATABASE_URL from environment; never prints passwords or full connection URLs.
+    Uses standard libpq environment variables (PGHOST, PGPORT, PGUSER, PGDATABASE,
+    PGPASSWORD or PGPASSFILE) — NEVER passes passwords on the command line or logs them.
 #>
 param(
-    [string]$SourceDbUrl = $env:DATABASE_URL,
     [string]$VerifyDbName = "support_platform_restore_verify",
     [string]$BackupDir = "./backups"
 )
 
 $ErrorActionPreference = "Stop"
 
-if (-not $SourceDbUrl) {
-    throw "DATABASE_URL must be set (do not pass credentials on the command line)."
+# Strict safe identifier validation (prevents SQL injection & protects production DB names).
+if ($VerifyDbName -notmatch '^support_platform_restore_verify([a-z0-9_]{0,24})$') {
+    throw "VerifyDbName must match '^support_platform_restore_verify([a-z0-9_]{0,24})$'."
+}
+if (-not $env:PGDATABASE) {
+    throw "Set PGDATABASE (and PGHOST, PGPORT, PGUSER, PGPASSFILE/PGPASSWORD) in environment."
+}
+if ($env:PGDATABASE -eq $VerifyDbName) {
+    throw "Refusing to use source PGDATABASE as VerifyDbName."
 }
 
 New-Item -ItemType Directory -Force -Path $BackupDir | Out-Null
 $timestamp = (Get-Date).ToUniversalTime().ToString("yyyyMMddTHHmmssZ")
 $dumpFile = Join-Path $BackupDir "support-platform-$timestamp.dump"
+$createdVerifyDb = $false
 
 Write-Host "1. Creating custom-format backup -> $dumpFile"
-pg_dump --format=custom --no-owner --no-privileges --dbname="$SourceDbUrl" --file="$dumpFile"
+pg_dump --format=custom --no-owner --no-privileges --file="$dumpFile"
 if ($LASTEXITCODE -ne 0) { throw "pg_dump failed with exit code $LASTEXITCODE" }
+if (-not (Test-Path $dumpFile) -or (Get-Item $dumpFile).Length -le 0) {
+    throw "Backup file missing or empty: $dumpFile"
+}
 
-$uri = [System.Uri]$SourceDbUrl.Replace("postgresql+psycopg://", "postgresql://")
-$adminUrl = "$($uri.Scheme)://$($uri.UserInfo)@$($uri.Host):$($uri.Port)/postgres"
-$verifyUrl = "$($uri.Scheme)://$($uri.UserInfo)@$($uri.Host):$($uri.Port)/$VerifyDbName"
+Write-Host "2. Verifying backup archive TOC via pg_restore --list"
+pg_restore --list "$dumpFile" | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "pg_restore --list failed with exit code $LASTEXITCODE" }
 
 try {
-    Write-Host "2. Creating isolated verification database: $VerifyDbName"
-    psql "$adminUrl" -v ON_ERROR_STOP=1 -c "DROP DATABASE IF EXISTS $VerifyDbName;"
-    psql "$adminUrl" -v ON_ERROR_STOP=1 -c "CREATE DATABASE $VerifyDbName;"
+    Write-Host "3. Creating isolated verification database: $VerifyDbName"
+    $exists = (psql --dbname="postgres" -tAc "SELECT 1 FROM pg_database WHERE datname = '$VerifyDbName'").Trim()
+    if ($exists -eq "1") {
+        throw "Verification database '$VerifyDbName' already exists; refusing to overwrite."
+    }
+    psql --dbname="postgres" -v ON_ERROR_STOP=1 -c "CREATE DATABASE ""$VerifyDbName"";"
+    if ($LASTEXITCODE -ne 0) { throw "Failed to create verification database." }
+    $createdVerifyDb = $true
 
-    Write-Host "3. Restoring custom-format backup into verification database"
-    pg_restore --clean --if-exists --no-owner --no-privileges --dbname="$verifyUrl" "$dumpFile"
+    Write-Host "4. Restoring archive into isolated verification database"
+    pg_restore --clean --if-exists --no-owner --no-privileges --dbname="$VerifyDbName" "$dumpFile"
     if ($LASTEXITCODE -ne 0) { throw "pg_restore failed with exit code $LASTEXITCODE" }
 
-    Write-Host "4. Verifying Alembic revision & FORCE RLS policies"
-    psql "$verifyUrl" -v ON_ERROR_STOP=1 -c "SELECT version_num FROM alembic_version;"
-    psql "$verifyUrl" -v ON_ERROR_STOP=1 -c "SELECT relname, relrowsecurity, relforcerowsecurity FROM pg_class WHERE relname IN ('organizations','tickets','integration_instances','webhook_deliveries','audit_events') ORDER BY relname;"
-    psql "$verifyUrl" -v ON_ERROR_STOP=1 -c "SELECT 'organizations' AS tbl, COUNT(*) FROM organizations UNION ALL SELECT 'tickets', COUNT(*) FROM tickets UNION ALL SELECT 'webhook_deliveries', COUNT(*) FROM webhook_deliveries;"
-    Write-Host "OK: PostgreSQL backup & isolated restore verification completed."
+    Write-Host "5. Asserting Alembic revision, FORCE RLS, and core table presence"
+    $assertSql = @"
+DO `$`$
+DECLARE
+    v_tbl text;
+    v_rls boolean;
+    v_force boolean;
+    v_rev text;
+BEGIN
+    SELECT version_num INTO v_rev FROM public.alembic_version LIMIT 1;
+    IF v_rev IS NULL OR length(v_rev) = 0 THEN
+        RAISE EXCEPTION 'Missing alembic_version row after restore';
+    END IF;
+    FOREACH v_tbl IN ARRAY ARRAY[
+        'public.organizations',
+        'public.tickets',
+        'public.integration_instances',
+        'public.webhook_deliveries',
+        'public.audit_events'
+    ] LOOP
+        SELECT relrowsecurity, relforcerowsecurity INTO v_rls, v_force
+        FROM pg_class WHERE oid = to_regclass(v_tbl);
+        IF v_rls IS DISTINCT FROM true OR v_force IS DISTINCT FROM true THEN
+            RAISE EXCEPTION 'Table % missing ENABLE+FORCE RLS after restore', v_tbl;
+        END IF;
+    END LOOP;
+    RAISE NOTICE 'OK: Restored DB revision=% and FORCE RLS verified.', v_rev;
+END `$`$;
+"@
+    psql --dbname="$VerifyDbName" -v ON_ERROR_STOP=1 -c "$assertSql"
+    if ($LASTEXITCODE -ne 0) { throw "Post-restore verification assertions failed." }
+    Write-Host "OK: PostgreSQL backup & isolated restore verification passed. Archive retained: $dumpFile"
 }
 finally {
-    Write-Host "5. Cleaning up isolated verification database: $VerifyDbName"
-    psql "$adminUrl" -c "DROP DATABASE IF EXISTS $VerifyDbName;" | Out-Null
+    if ($createdVerifyDb) {
+        Write-Host "6. Dropping isolated verification database created by this run: $VerifyDbName"
+        psql --dbname="postgres" -c "DROP DATABASE IF EXISTS ""$VerifyDbName"";" | Out-Null
+    }
 }

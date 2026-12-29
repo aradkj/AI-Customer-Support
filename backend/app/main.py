@@ -27,6 +27,8 @@ from app.core.metrics import app_metrics
 from app.core.rate_limit import InMemoryRateLimiter
 from app.core.types import AICapability, ProviderLocality
 from app.infrastructure.storage import LocalFilesystemStorage, StorageBackend
+from app.modules.events.bus import EventBus
+from app.modules.events.factory import build_event_bus
 from app.modules.providers.registry import ProviderRegistry
 
 logger = logging.getLogger(__name__)
@@ -121,6 +123,7 @@ def create_app(
     storage: StorageBackend | None = None,
     embedding_provider: EmbeddingProvider | None = None,
     provider_registry: ProviderRegistry | None = None,
+    event_bus: EventBus | None = None,
 ) -> FastAPI:
     """Build and configure the FastAPI application instance."""
     resolved_settings = settings or get_settings()
@@ -129,16 +132,27 @@ def create_app(
 
     engine = build_engine(resolved_settings)
     session_factory = build_session_factory(engine)
+    if event_bus is not None:
+        active_event_bus: EventBus = event_bus
+        owns_event_bus = False
+    else:
+        active_event_bus, owns_event_bus = build_event_bus(resolved_settings)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         logger.info(
             "Starting application",
-            extra={"app_env": resolved_settings.app_env, "version": __version__},
+            extra={
+                "app_env": resolved_settings.app_env,
+                "version": __version__,
+                "event_bus_backend": resolved_settings.event_bus_backend,
+            },
         )
         try:
             yield
         finally:
+            if owns_event_bus and hasattr(active_event_bus, "close"):
+                active_event_bus.close()
             engine.dispose()
             logger.info("Application shutdown complete")
 
@@ -155,6 +169,7 @@ def create_app(
     app.state.settings = resolved_settings
     app.state.engine = engine
     app.state.session_factory = session_factory
+    app.state.event_bus = active_event_bus
     app.state.rate_limiter = InMemoryRateLimiter()
     app.state.storage = storage or LocalFilesystemStorage(resolved_settings.document_storage_path)
     app.state.embedding_provider = embedding_provider or _build_default_embedder(resolved_settings)

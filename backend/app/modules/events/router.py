@@ -4,19 +4,19 @@ import json
 import time
 from collections.abc import Iterator
 
-from fastapi import APIRouter, Depends, Header, Query
+from fastapi import APIRouter, Depends, Header, Query, Request
 from fastapi.responses import StreamingResponse
 
-from app.modules.events.bus import EventBus, OrgEvent, org_event_bus
+from app.modules.events.bus import EventBus, OrgEvent
 from app.modules.organizations.dependencies import OrgAccessContext, require_org_permission
 from app.modules.organizations.permissions import Permission, has_permission
 
 router = APIRouter(prefix="/organizations/{org_id}/events", tags=["events"])
 
 
-def get_event_bus() -> EventBus:
-    """FastAPI dependency returning the active EventBus implementation."""
-    return org_event_bus
+def get_event_bus(request: Request) -> EventBus:
+    """FastAPI dependency returning the active application-scoped EventBus."""
+    return request.app.state.event_bus  # type: ignore[no-any-return]
 
 
 def _format_sse(ev: OrgEvent) -> str:

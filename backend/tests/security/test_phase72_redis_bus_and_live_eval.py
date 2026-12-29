@@ -169,5 +169,10 @@ def test_live_eval_runner_honest_blocked_and_completed_reports() -> None:
     )
     assert completed["status"] == "completed"
     assert completed["case_count"] == 4
+    assert completed["succeeded_count"] == 4
     assert completed["total_tokens"] == 60
-    assert all(r["intent_match"] and r["risk_match"] for r in completed["results"])
+    assert all(
+        r["deterministic_classifier"]["intent_match"]
+        and r["deterministic_classifier"]["risk_match"]
+        for r in completed["results"]
+    )
