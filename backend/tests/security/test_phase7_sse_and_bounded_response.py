@@ -41,9 +41,7 @@ def test_sse_replay_ordering_race_remains_strictly_monotonic() -> None:
 
         barrier = threading.Barrier(2)
 
-        def subscriber(
-            b: threading.Barrier = barrier, ev_bus: InMemoryEventBus = bus
-        ) -> list[int]:
+        def subscriber(b: threading.Barrier = barrier, ev_bus: InMemoryEventBus = bus) -> list[int]:
             b.wait()
             sub = ev_bus.subscribe(
                 organization_id="org-1", after_seq=0, include_internal=False, max_queue_size=200

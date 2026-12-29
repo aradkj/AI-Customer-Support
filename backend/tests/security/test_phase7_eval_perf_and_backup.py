@@ -1,5 +1,6 @@
 """Phase 7 tests: reproducible EN/FA agent eval gates, E2E workflow, perf & backup/restore."""
 
+import os
 import shutil
 import sqlite3
 import time
@@ -136,7 +137,13 @@ def test_phase7_end_to_end_ticket_outbox_worker_and_audit_flow(
         target_status=TicketStatus.CLOSED,
     )
 
-    sf = sessionmaker(bind=db_session.get_bind(), expire_on_commit=False)
+    worker_url = os.environ.get("WEBHOOK_WORKER_DATABASE_URL", "")
+    if worker_url.startswith("postgresql"):
+        sf = sessionmaker(
+            bind=create_engine(worker_url, pool_pre_ping=True), expire_on_commit=False
+        )
+    else:
+        sf = sessionmaker(bind=db_session.get_bind(), expire_on_commit=False)
     worker = WebhookDeliveryWorker(session_factory=sf, resolve_dns=False)
     processed = worker.run_once(enforce_role=True)
     assert processed == 3
