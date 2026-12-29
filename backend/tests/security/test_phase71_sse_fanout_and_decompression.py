@@ -115,7 +115,8 @@ def test_sse_endpoint_emits_resync_required_control_event_on_replay_overflow(
     data_line = [ln for ln in body.splitlines() if ln.startswith("data: ")][0]
     payload = json.loads(data_line.removeprefix("data: "))
     assert payload["schema_version"] == "v1"
-    assert payload["reason"] == "queue_overflow"
+    assert payload["status"] == "replay_limit_exceeded"
+    assert payload["reason"] == "replay_limit_exceeded"
     assert payload["recommended_action"] == "fetch_snapshot"
     assert payload["latest_known_seq"] >= payload["last_delivered_seq"]
     # Subscription must be closed cleanly after emitting resync control event
