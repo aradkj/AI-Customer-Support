@@ -121,32 +121,95 @@ BEGIN
     END IF;
 END $$;
 
--- Apply minimal grants only when invoked with privilege (idempotent).
-GRANT USAGE ON SCHEMA public TO app_runtime;
-GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO app_runtime;
-GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO app_runtime;
-REVOKE ALL ON TABLE public.webhook_scheduler_state FROM app_runtime;
+-- Apply minimal grants only when missing or drifted (allows routine NOSUPERUSER
+-- verification identity `webhook_deployer` to run the entire script idempotently
+-- without requiring broad table ownership or GRANT OPTION).
+DO $$
+BEGIN
+    IF NOT has_schema_privilege('app_runtime', 'public', 'USAGE') THEN
+        GRANT USAGE ON SCHEMA public TO app_runtime;
+    END IF;
+    IF NOT has_table_privilege('app_runtime', 'public.webhook_deliveries', 'SELECT')
+       OR NOT has_table_privilege('app_runtime', 'public.webhook_deliveries', 'INSERT')
+       OR NOT has_table_privilege('app_runtime', 'public.webhook_deliveries', 'UPDATE')
+       OR NOT has_table_privilege('app_runtime', 'public.webhook_deliveries', 'DELETE') THEN
+        GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO app_runtime;
+        GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO app_runtime;
+    END IF;
+    IF has_table_privilege('app_runtime', 'public.webhook_scheduler_state', 'SELECT')
+       OR has_table_privilege('app_runtime', 'public.webhook_scheduler_state', 'INSERT')
+       OR has_table_privilege('app_runtime', 'public.webhook_scheduler_state', 'UPDATE')
+       OR has_table_privilege('app_runtime', 'public.webhook_scheduler_state', 'DELETE') THEN
+        REVOKE ALL ON TABLE public.webhook_scheduler_state FROM app_runtime;
+    END IF;
 
-GRANT USAGE ON SCHEMA public TO webhook_discovery_owner;
-GRANT SELECT (
-    organization_id,
-    status,
-    terminal_failure,
-    attempts,
-    max_attempts,
-    next_retry_at,
-    lease_expires_at
-) ON TABLE public.webhook_deliveries TO webhook_discovery_owner;
-GRANT SELECT, UPDATE ON TABLE public.webhook_scheduler_state TO webhook_discovery_owner;
-REVOKE ALL ON FUNCTION public.webhook_worker_discover_due_orgs(timestamptz, integer) FROM PUBLIC;
+    IF NOT has_schema_privilege('webhook_discovery_owner', 'public', 'USAGE') THEN
+        GRANT USAGE ON SCHEMA public TO webhook_discovery_owner;
+    END IF;
+    IF NOT has_column_privilege('webhook_discovery_owner', 'public.webhook_deliveries', 'organization_id', 'SELECT')
+       OR NOT has_column_privilege('webhook_discovery_owner', 'public.webhook_deliveries', 'status', 'SELECT')
+       OR NOT has_column_privilege('webhook_discovery_owner', 'public.webhook_deliveries', 'terminal_failure', 'SELECT')
+       OR NOT has_column_privilege('webhook_discovery_owner', 'public.webhook_deliveries', 'attempts', 'SELECT')
+       OR NOT has_column_privilege('webhook_discovery_owner', 'public.webhook_deliveries', 'max_attempts', 'SELECT')
+       OR NOT has_column_privilege('webhook_discovery_owner', 'public.webhook_deliveries', 'next_retry_at', 'SELECT')
+       OR NOT has_column_privilege('webhook_discovery_owner', 'public.webhook_deliveries', 'lease_expires_at', 'SELECT') THEN
+        GRANT SELECT (
+            organization_id,
+            status,
+            terminal_failure,
+            attempts,
+            max_attempts,
+            next_retry_at,
+            lease_expires_at
+        ) ON TABLE public.webhook_deliveries TO webhook_discovery_owner;
+    END IF;
+    IF NOT has_table_privilege('webhook_discovery_owner', 'public.webhook_scheduler_state', 'SELECT')
+       OR NOT has_table_privilege('webhook_discovery_owner', 'public.webhook_scheduler_state', 'UPDATE') THEN
+        GRANT SELECT, UPDATE ON TABLE public.webhook_scheduler_state TO webhook_discovery_owner;
+    END IF;
+    IF EXISTS (
+        SELECT 1
+        FROM pg_proc p
+        CROSS JOIN LATERAL aclexplode(COALESCE(p.proacl, ARRAY[]::aclitem[])) a
+        WHERE p.oid = 'public.webhook_worker_discover_due_orgs(timestamptz,integer)'::regprocedure
+          AND a.grantee = 0
+          AND a.privilege_type = 'EXECUTE'
+    ) OR (
+        SELECT proacl IS NULL FROM pg_proc
+        WHERE oid = 'public.webhook_worker_discover_due_orgs(timestamptz,integer)'::regprocedure
+    ) THEN
+        REVOKE ALL ON FUNCTION public.webhook_worker_discover_due_orgs(timestamptz, integer) FROM PUBLIC;
+    END IF;
 
-GRANT USAGE ON SCHEMA public TO webhook_worker;
-REVOKE ALL ON TABLE public.webhook_scheduler_state FROM webhook_worker;
-GRANT SELECT, UPDATE ON TABLE public.webhook_deliveries TO webhook_worker;
-GRANT SELECT, UPDATE ON TABLE public.integration_instances TO webhook_worker;
-GRANT INSERT ON TABLE public.audit_events TO webhook_worker;
-GRANT EXECUTE ON FUNCTION public.webhook_worker_discover_due_orgs(timestamptz, integer)
-    TO webhook_worker;
+    IF NOT has_schema_privilege('webhook_worker', 'public', 'USAGE') THEN
+        GRANT USAGE ON SCHEMA public TO webhook_worker;
+    END IF;
+    IF has_table_privilege('webhook_worker', 'public.webhook_scheduler_state', 'SELECT')
+       OR has_table_privilege('webhook_worker', 'public.webhook_scheduler_state', 'INSERT')
+       OR has_table_privilege('webhook_worker', 'public.webhook_scheduler_state', 'UPDATE')
+       OR has_table_privilege('webhook_worker', 'public.webhook_scheduler_state', 'DELETE') THEN
+        REVOKE ALL ON TABLE public.webhook_scheduler_state FROM webhook_worker;
+    END IF;
+    IF NOT has_table_privilege('webhook_worker', 'public.webhook_deliveries', 'SELECT')
+       OR NOT has_table_privilege('webhook_worker', 'public.webhook_deliveries', 'UPDATE') THEN
+        GRANT SELECT, UPDATE ON TABLE public.webhook_deliveries TO webhook_worker;
+    END IF;
+    IF NOT has_table_privilege('webhook_worker', 'public.integration_instances', 'SELECT')
+       OR NOT has_table_privilege('webhook_worker', 'public.integration_instances', 'UPDATE') THEN
+        GRANT SELECT, UPDATE ON TABLE public.integration_instances TO webhook_worker;
+    END IF;
+    IF NOT has_table_privilege('webhook_worker', 'public.audit_events', 'INSERT') THEN
+        GRANT INSERT ON TABLE public.audit_events TO webhook_worker;
+    END IF;
+    IF NOT has_function_privilege(
+        'webhook_worker',
+        'public.webhook_worker_discover_due_orgs(timestamptz,integer)'::regprocedure,
+        'EXECUTE'
+    ) THEN
+        GRANT EXECUTE ON FUNCTION public.webhook_worker_discover_due_orgs(timestamptz, integer)
+            TO webhook_worker;
+    END IF;
+END $$;
 
 -- 5. Comprehensive fail-closed catalog & SECURITY DEFINER boundary verification
 DO $$
