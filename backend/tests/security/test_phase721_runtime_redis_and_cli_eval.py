@@ -79,9 +79,10 @@ def test_real_redis_runtime_per_org_sequencing_no_false_retention_expiration(
         )
         assert a1.seq == 1
 
-        # Org B publishes 80 events on Replica B (exceeds Org B's maxlen=50).
+        # Org B publishes 80 events on Replica B and trims stream to exact maxlen=50.
         for i in range(80):
             bus_b.publish(organization_id="org-beta", event_type="ticket.updated", payload={"i": i})
+        bus_b._client.xtrim(bus_b._stream_key("org-beta"), maxlen=50, approximate=False)  # noqa: SLF001
 
         # Org A publishes seq 2 on Replica B -> MUST be contiguous 2, NO false retention expiration!
         a2 = bus_b.publish(
