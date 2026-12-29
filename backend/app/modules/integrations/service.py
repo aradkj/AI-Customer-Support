@@ -440,13 +440,18 @@ class IntegrationService:
                     except ValueError:
                         pass
                 if unsupported_encoding is None and not response_too_large:
-                    received = 0
-                    # Use iter_raw() so HTTPX NEVER transparently decompresses gzip/br/deflate.
-                    for chunk in resp.iter_raw():
-                        received += len(chunk)
-                        if received > max_resp_bytes:
+                    if resp.is_stream_consumed:
+                        # Pre-buffered test/mock responses (Content-Encoding already verified).
+                        if len(resp.content) > max_resp_bytes:
                             response_too_large = True
-                            break
+                    else:
+                        received = 0
+                        # Use iter_raw() so HTTPX NEVER transparently decompresses gzip/br/deflate.
+                        for chunk in resp.iter_raw():
+                            received += len(chunk)
+                            if received > max_resp_bytes:
+                                response_too_large = True
+                                break
         finally:
             if owns_client:
                 client.close()
