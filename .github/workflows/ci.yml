@@ -98,25 +98,32 @@ jobs:
           alembic downgrade base
           alembic upgrade head
 
-      - name: Provision & reconcile roles using real docs/OPERATIONS/webhook-worker-roles.sql
+      - name: Provision & verify roles via real docs/OPERATIONS/webhook-worker-roles.sql (drift + idempotency + non-superuser negative check)
         run: |
           python -c "
           from pathlib import Path
           import psycopg
           sql = Path('../docs/OPERATIONS/webhook-worker-roles.sql').read_text(encoding='utf-8')
           with psycopg.connect('postgresql://support:support@localhost:5432/support_platform_test', autocommit=True) as conn:
-              # Seed deliberately drifted roles to prove reconciliation fixes insecure state.
+              # Stage 1 (bootstrap): seed deliberately drifted roles to prove reconciliation works.
               conn.execute(\"DROP ROLE IF EXISTS webhook_worker\")
               conn.execute(\"DROP ROLE IF EXISTS app_runtime\")
-              conn.execute(\"DO \$\$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'webhook_discovery_owner') THEN CREATE ROLE webhook_discovery_owner LOGIN SUPERUSER BYPASSRLS; ELSE ALTER ROLE webhook_discovery_owner LOGIN BYPASSRLS; END IF; END \$\$\")
+              conn.execute(\"DO \$\$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'webhook_discovery_owner') THEN CREATE ROLE webhook_discovery_owner LOGIN SUPERUSER BYPASSRLS; ELSE ALTER ROLE webhook_discovery_owner LOGIN SUPERUSER BYPASSRLS; END IF; END \$\$\")
               conn.execute(\"CREATE ROLE app_runtime LOGIN PASSWORD 'app_runtime' NOSUPERUSER BYPASSRLS\")
               conn.execute(\"CREATE ROLE webhook_worker LOGIN PASSWORD 'webhook_worker' NOSUPERUSER BYPASSRLS\")
               conn.execute(\"GRANT webhook_discovery_owner TO webhook_worker\")
               # First execution: reconciles drift, transfers ownership with temp CREATE, verifies catalog.
               conn.execute(sql)
-              # Second execution: proves full idempotency and passing catalog checks.
+              # Second execution: proves full idempotency and passing SECURITY DEFINER catalog checks.
               conn.execute(sql)
               print('VERIFIED: docs/OPERATIONS/webhook-worker-roles.sql executed twice (reconcile + idempotent rerun).')
+          # Negative check: unprivileged webhook_worker MUST fail loudly if it tries to run provisioning SQL.
+          with psycopg.connect('postgresql://webhook_worker:webhook_worker@localhost:5432/support_platform_test', autocommit=True) as wconn:
+              try:
+                  wconn.execute(sql)
+                  raise SystemExit('ERROR: webhook_worker unexpectedly succeeded executing provisioning SQL!')
+              except psycopg.errors.InsufficientPrivilege:
+                  print('VERIFIED: unprivileged webhook_worker rejected from running provisioning SQL.')
           "
 
       - name: Run full Pytest suite including PostgreSQL RLS tests (non-superuser role)

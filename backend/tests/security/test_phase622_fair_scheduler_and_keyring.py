@@ -359,21 +359,50 @@ def test_pg_provisioning_catalog_invariants_under_worker_connection() -> None:
         ).one()
         assert row == (True, False, False, False, False)
 
-        # 2. Function owner is webhook_discovery_owner, PUBLIC has no EXECUTE, worker has EXECUTE
-        fn_owner, has_exec, public_exec = conn.execute(
+        # 2. Function owner is webhook_discovery_owner, SECURITY DEFINER, plpgsql, exact search_path
+        fn_owner, prosecdef, lanname, proconfig, has_exec, public_exec = conn.execute(
             text(
-                "SELECT pg_get_userbyid(p.proowner), "
+                "SELECT pg_get_userbyid(p.proowner), p.prosecdef, l.lanname, p.proconfig, "
                 "       has_function_privilege('webhook_worker', p.oid, 'EXECUTE'), "
                 "       EXISTS (SELECT 1 FROM aclexplode(COALESCE(p.proacl, ARRAY[]::aclitem[])) a "
                 "               WHERE a.grantee = 0 AND a.privilege_type = 'EXECUTE') "
                 "FROM pg_proc p "
+                "JOIN pg_language l ON l.oid = p.prolang "
                 "WHERE p.oid = 'public.webhook_worker_discover_due_orgs(timestamptz,integer)'"
                 "::regprocedure"
             )
         ).one()
         assert fn_owner == "webhook_discovery_owner"
+        assert prosecdef is True
+        assert lanname == "plpgsql"
+        assert proconfig == ["search_path=public, pg_temp"]
         assert has_exec is True
         assert public_exec is False
+
+        # 2b. Exact minimal privilege surface of webhook_discovery_owner
+        assert (
+            conn.execute(
+                text(
+                    "SELECT has_column_privilege("
+                    "'webhook_discovery_owner', 'public.webhook_deliveries', "
+                    "'payload_json', 'SELECT')"
+                )
+            ).scalar_one()
+            is False
+        )
+        for denied_tbl in (
+            "public.integration_instances",
+            "public.tickets",
+            "public.audit_events",
+            "public.users",
+        ):
+            assert (
+                conn.execute(
+                    text("SELECT has_table_privilege('webhook_discovery_owner', :t, 'SELECT')"),
+                    {"t": denied_tbl},
+                ).scalar_one()
+                is False
+            )
 
         # 3. Neither worker nor discovery owner retains CREATE on public
         assert (
