@@ -145,21 +145,24 @@ jobs:
                       except psycopg.errors.InsufficientPrivilege:
                           pass
                   print('VERIFIED: webhook_deployer blocked from BYPASSRLS, SUPERUSER, role escalation, and scheduler state.')
-              # Negative check: unprivileged webhook_worker MUST fail loudly on privileged mutations & scheduler state.
+              # Negative check: unprivileged webhook_worker MUST NOT escalate privileges or alter ACLs.
               with psycopg.connect('postgresql://webhook_worker:webhook_worker@localhost:5432/support_platform_test', autocommit=True) as wconn:
                   for bad_wsql in (
                       'ALTER ROLE webhook_worker BYPASSRLS',
                       'SET ROLE webhook_discovery_owner',
                       'SELECT * FROM public.webhook_scheduler_state',
-                      'GRANT EXECUTE ON FUNCTION public.webhook_worker_discover_due_orgs(timestamptz, integer) TO PUBLIC',
                   ):
                       try:
                           wconn.execute(bad_wsql)
                           raise SystemExit(f'ERROR: webhook_worker unexpectedly succeeded: {bad_wsql}')
                       except psycopg.errors.InsufficientPrivilege:
                           pass
-                  print('VERIFIED: unprivileged webhook_worker blocked from privileged mutations & scheduler state.')
-          except Exception as exc:
+                  # PostgreSQL GRANT emits a WARNING (no-op) without GRANT OPTION rather than raising.
+                  wconn.execute('GRANT EXECUTE ON FUNCTION public.webhook_worker_discover_due_orgs(timestamptz, integer) TO PUBLIC')
+                  pub_exec = wconn.execute(\"SELECT EXISTS (SELECT 1 FROM pg_proc p, aclexplode(COALESCE(p.proacl, ARRAY[]::aclitem[])) a WHERE p.oid = 'public.webhook_worker_discover_due_orgs(timestamptz,integer)'::regprocedure AND a.grantee = 0 AND a.privilege_type = 'EXECUTE')\").fetchone()[0]
+                  assert pub_exec is False, 'ERROR: webhook_worker managed to grant EXECUTE to PUBLIC!'
+                  print('VERIFIED: unprivileged webhook_worker blocked from privileged mutations, ACL grants & scheduler state.')
+          except BaseException:
               msg = traceback.format_exc().replace('\n', '%0A')
               print(f'::error title=PG Provisioning Error::{msg}')
               raise
