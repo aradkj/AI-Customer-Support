@@ -27,6 +27,18 @@ param(
 
 $ErrorActionPreference = "Stop"
 
+function Invoke-PsqlScalar {
+    param(
+        [Parameter(Mandatory = $true)][string]$DbName,
+        [Parameter(Mandatory = $true)][string]$Sql
+    )
+    $out = psql --dbname="$DbName" -v ON_ERROR_STOP=1 -tAc "$Sql"
+    if ($LASTEXITCODE -ne 0) {
+        throw "psql failed with exit code $LASTEXITCODE on database '$DbName'."
+    }
+    return (($out -join "`n")).Trim()
+}
+
 # Strict safe identifier validation (prevents SQL injection & protects production DB names).
 if ($VerifyDbName -notmatch '^support_platform_restore_verify([a-z0-9_]{0,24})$') {
     throw "VerifyDbName must match '^support_platform_restore_verify([a-z0-9_]{0,24})$'."
@@ -61,16 +73,15 @@ $dumpFile = if ($BackupFileToRestore) { $BackupFileToRestore } else { Join-Path 
 $createdVerifyDb = $false
 
 Write-Host "1. Capturing source Alembic revision"
-$srcRev = ([string](psql --dbname="$env:PGDATABASE" -v ON_ERROR_STOP=1 -tAc "SELECT version_num FROM public.alembic_version LIMIT 1")).Trim()
-if ($LASTEXITCODE -ne 0 -or -not $srcRev) {
+$srcRev = Invoke-PsqlScalar -DbName $env:PGDATABASE -Sql "SELECT version_num FROM public.alembic_version LIMIT 1"
+if (-not $srcRev) {
     throw "Failed to read source alembic_version revision."
 }
 
 $srcCounts = @{}
 Write-Host "2. Capturing representative source row counts"
 foreach ($rtbl in $rowCountTables) {
-    $cnt = ([string](psql --dbname="$env:PGDATABASE" -v ON_ERROR_STOP=1 -tAc "SELECT COUNT(*) FROM public.""$rtbl""")).Trim()
-    if ($LASTEXITCODE -ne 0) { throw "Failed to count source rows for public.$rtbl" }
+    $cnt = Invoke-PsqlScalar -DbName $env:PGDATABASE -Sql "SELECT COUNT(*) FROM public.""$rtbl"""
     $srcCounts[$rtbl] = [int64]$cnt
 }
 
@@ -83,8 +94,8 @@ if (-not $BackupFileToRestore) {
     }
 
     Write-Host "3b. Checking source Alembic revision drift after pg_dump"
-    $srcRevAfter = ([string](psql --dbname="$env:PGDATABASE" -v ON_ERROR_STOP=1 -tAc "SELECT version_num FROM public.alembic_version LIMIT 1")).Trim()
-    if ($LASTEXITCODE -ne 0 -or $srcRevAfter -ne $srcRev) {
+    $srcRevAfter = Invoke-PsqlScalar -DbName $env:PGDATABASE -Sql "SELECT version_num FROM public.alembic_version LIMIT 1"
+    if ($srcRevAfter -ne $srcRev) {
         throw "Source Alembic revision drifted during backup: before='$srcRev' after='$srcRevAfter'"
     }
 }
@@ -101,8 +112,7 @@ if ($LASTEXITCODE -ne 0) { throw "pg_restore --list failed with exit code $LASTE
 
 try {
     Write-Host "5. Creating isolated verification database: $VerifyDbName"
-    $exists = ([string](psql --dbname="postgres" -v ON_ERROR_STOP=1 -tAc "SELECT 1 FROM pg_database WHERE datname = '$VerifyDbName'")).Trim()
-    if ($LASTEXITCODE -ne 0) { throw "Failed to query pg_database." }
+    $exists = Invoke-PsqlScalar -DbName "postgres" -Sql "SELECT 1 FROM pg_database WHERE datname = '$VerifyDbName'"
     if ($exists -eq "1") {
         throw "Verification database '$VerifyDbName' already exists; refusing to overwrite."
     }
@@ -115,8 +125,8 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "pg_restore failed with exit code $LASTEXITCODE" }
 
     Write-Host "7. Asserting exact Alembic revision equality"
-    $dstRev = ([string](psql --dbname="$VerifyDbName" -v ON_ERROR_STOP=1 -tAc "SELECT version_num FROM public.alembic_version LIMIT 1")).Trim()
-    if ($LASTEXITCODE -ne 0 -or $dstRev -ne $srcRev) {
+    $dstRev = Invoke-PsqlScalar -DbName $VerifyDbName -Sql "SELECT version_num FROM public.alembic_version LIMIT 1"
+    if ($dstRev -ne $srcRev) {
         throw "Restored Alembic revision mismatch: source='$srcRev' restored='$dstRev'"
     }
 
@@ -195,8 +205,7 @@ END `$`$;
 
     Write-Host "9. Comparing representative row counts (note: exact equality requires quiet source writes)"
     foreach ($rtbl in $rowCountTables) {
-        $dstCnt = [int64]([string](psql --dbname="$VerifyDbName" -v ON_ERROR_STOP=1 -tAc "SELECT COUNT(*) FROM public.""$rtbl""")).Trim()
-        if ($LASTEXITCODE -ne 0) { throw "Failed to count restored rows for public.$rtbl" }
+        $dstCnt = [int64](Invoke-PsqlScalar -DbName $VerifyDbName -Sql "SELECT COUNT(*) FROM public.""$rtbl""")
         Write-Host ("   public.{0}: source={1} restored={2}" -f $rtbl, $srcCounts[$rtbl], $dstCnt)
         if ($StrictRowCounts -and $dstCnt -ne $srcCounts[$rtbl]) {
             throw "Row count mismatch for public.$rtbl : source=$($srcCounts[$rtbl]) restored=$dstCnt"
