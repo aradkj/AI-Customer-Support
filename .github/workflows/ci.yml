@@ -101,62 +101,68 @@ jobs:
       - name: Provision & verify roles via real docs/OPERATIONS/webhook-worker-roles.sql (drift + idempotency + non-superuser negative check)
         run: |
           python -c "
+          import traceback
           from pathlib import Path
           import psycopg
-          sql = Path('../docs/OPERATIONS/webhook-worker-roles.sql').read_text(encoding='utf-8')
-          with psycopg.connect('postgresql://support:support@localhost:5432/support_platform_test', autocommit=True) as conn:
-              # Stage 1 (bootstrap): seed deliberately drifted roles to prove reconciliation works.
-              conn.execute(\"DROP ROLE IF EXISTS webhook_worker\")
-              conn.execute(\"DROP ROLE IF EXISTS app_runtime\")
-              conn.execute(\"DO \$\$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'webhook_discovery_owner') THEN CREATE ROLE webhook_discovery_owner LOGIN SUPERUSER BYPASSRLS; ELSE ALTER ROLE webhook_discovery_owner LOGIN SUPERUSER BYPASSRLS; END IF; END \$\$\")
-              conn.execute(\"CREATE ROLE app_runtime LOGIN PASSWORD 'app_runtime' NOSUPERUSER BYPASSRLS\")
-              conn.execute(\"CREATE ROLE webhook_worker LOGIN PASSWORD 'webhook_worker' NOSUPERUSER BYPASSRLS\")
-              conn.execute(\"GRANT webhook_discovery_owner TO webhook_worker\")
-              # First execution: reconciles drift, transfers ownership with temp CREATE, verifies catalog.
-              conn.execute(sql)
-              # Second execution: proves full idempotency and passing SECURITY DEFINER catalog checks.
-              conn.execute(sql)
-              # Create dedicated non-superuser routine deployment/verification identity.
-              conn.execute(\"DROP ROLE IF EXISTS webhook_deployer\")
-              conn.execute(\"CREATE ROLE webhook_deployer LOGIN PASSWORD 'webhook_deployer' NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE\")
-              conn.execute(\"GRANT USAGE ON SCHEMA public TO webhook_deployer\")
-              print('VERIFIED: Stage 1 bootstrap executed twice (reconcile + idempotent rerun).')
-          # Stage 2 (POSITIVE non-superuser routine provisioning): real connection as webhook_deployer!
-          with psycopg.connect('postgresql://webhook_deployer:webhook_deployer@localhost:5432/support_platform_test', autocommit=True) as dconn:
-              attrs = dconn.execute(\"SELECT rolcanlogin, rolsuper, rolbypassrls, rolcreatedb, rolcreaterole FROM pg_roles WHERE rolname = 'webhook_deployer'\").fetchone()
-              assert attrs == (True, False, False, False, False), f'Unexpected webhook_deployer attrs: {attrs}'
-              # Execute the COMPLETE real operational SQL script TWICE as NOSUPERUSER webhook_deployer!
-              dconn.execute(sql)
-              dconn.execute(sql)
-              print('VERIFIED: Stage 2 POSITIVE routine provisioning succeeded twice as NOSUPERUSER webhook_deployer.')
-              # Negative privilege-escalation checks directly as webhook_deployer:
-              for bad_sql in (
-                  'ALTER ROLE webhook_deployer BYPASSRLS',
-                  'ALTER ROLE webhook_deployer SUPERUSER',
-                  'GRANT webhook_discovery_owner TO webhook_deployer',
-                  'SET ROLE webhook_discovery_owner',
-                  'SELECT * FROM public.webhook_scheduler_state',
-              ):
-                  try:
-                      dconn.execute(bad_sql)
-                      raise SystemExit(f'ERROR: webhook_deployer unexpectedly succeeded: {bad_sql}')
-                  except psycopg.errors.InsufficientPrivilege:
-                      pass
-              print('VERIFIED: webhook_deployer blocked from BYPASSRLS, SUPERUSER, role escalation, and scheduler state.')
-          # Negative check: unprivileged webhook_worker MUST fail loudly on privileged mutations & scheduler state.
-          with psycopg.connect('postgresql://webhook_worker:webhook_worker@localhost:5432/support_platform_test', autocommit=True) as wconn:
-              for bad_wsql in (
-                  'ALTER ROLE webhook_worker BYPASSRLS',
-                  'SET ROLE webhook_discovery_owner',
-                  'SELECT * FROM public.webhook_scheduler_state',
-                  'GRANT EXECUTE ON FUNCTION public.webhook_worker_discover_due_orgs(timestamptz, integer) TO PUBLIC',
-              ):
-                  try:
-                      wconn.execute(bad_wsql)
-                      raise SystemExit(f'ERROR: webhook_worker unexpectedly succeeded: {bad_wsql}')
-                  except psycopg.errors.InsufficientPrivilege:
-                      pass
-              print('VERIFIED: unprivileged webhook_worker blocked from privileged mutations & scheduler state.')
+          try:
+              sql = Path('../docs/OPERATIONS/webhook-worker-roles.sql').read_text(encoding='utf-8')
+              with psycopg.connect('postgresql://support:support@localhost:5432/support_platform_test', autocommit=True) as conn:
+                  # Stage 1 (bootstrap): seed deliberately drifted roles to prove reconciliation works.
+                  conn.execute(\"DROP ROLE IF EXISTS webhook_worker\")
+                  conn.execute(\"DROP ROLE IF EXISTS app_runtime\")
+                  conn.execute(\"DO \$\$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'webhook_discovery_owner') THEN CREATE ROLE webhook_discovery_owner LOGIN SUPERUSER BYPASSRLS; ELSE ALTER ROLE webhook_discovery_owner LOGIN SUPERUSER BYPASSRLS; END IF; END \$\$\")
+                  conn.execute(\"CREATE ROLE app_runtime LOGIN PASSWORD 'app_runtime' NOSUPERUSER BYPASSRLS\")
+                  conn.execute(\"CREATE ROLE webhook_worker LOGIN PASSWORD 'webhook_worker' NOSUPERUSER BYPASSRLS\")
+                  conn.execute(\"GRANT webhook_discovery_owner TO webhook_worker\")
+                  # First execution: reconciles drift, transfers ownership with temp CREATE, verifies catalog.
+                  conn.execute(sql)
+                  # Second execution: proves full idempotency and passing SECURITY DEFINER catalog checks.
+                  conn.execute(sql)
+                  # Create dedicated non-superuser routine deployment/verification identity.
+                  conn.execute(\"DROP ROLE IF EXISTS webhook_deployer\")
+                  conn.execute(\"CREATE ROLE webhook_deployer LOGIN PASSWORD 'webhook_deployer' NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE\")
+                  conn.execute(\"GRANT USAGE ON SCHEMA public TO webhook_deployer\")
+                  print('VERIFIED: Stage 1 bootstrap executed twice (reconcile + idempotent rerun).')
+              # Stage 2 (POSITIVE non-superuser routine provisioning): real connection as webhook_deployer!
+              with psycopg.connect('postgresql://webhook_deployer:webhook_deployer@localhost:5432/support_platform_test', autocommit=True) as dconn:
+                  attrs = dconn.execute(\"SELECT rolcanlogin, rolsuper, rolbypassrls, rolcreatedb, rolcreaterole FROM pg_roles WHERE rolname = 'webhook_deployer'\").fetchone()
+                  assert attrs == (True, False, False, False, False), f'Unexpected webhook_deployer attrs: {attrs}'
+                  # Execute the COMPLETE real operational SQL script TWICE as NOSUPERUSER webhook_deployer!
+                  dconn.execute(sql)
+                  dconn.execute(sql)
+                  print('VERIFIED: Stage 2 POSITIVE routine provisioning succeeded twice as NOSUPERUSER webhook_deployer.')
+                  # Negative privilege-escalation checks directly as webhook_deployer:
+                  for bad_sql in (
+                      'ALTER ROLE webhook_deployer BYPASSRLS',
+                      'ALTER ROLE webhook_deployer SUPERUSER',
+                      'GRANT webhook_discovery_owner TO webhook_deployer',
+                      'SET ROLE webhook_discovery_owner',
+                      'SELECT * FROM public.webhook_scheduler_state',
+                  ):
+                      try:
+                          dconn.execute(bad_sql)
+                          raise SystemExit(f'ERROR: webhook_deployer unexpectedly succeeded: {bad_sql}')
+                      except psycopg.errors.InsufficientPrivilege:
+                          pass
+                  print('VERIFIED: webhook_deployer blocked from BYPASSRLS, SUPERUSER, role escalation, and scheduler state.')
+              # Negative check: unprivileged webhook_worker MUST fail loudly on privileged mutations & scheduler state.
+              with psycopg.connect('postgresql://webhook_worker:webhook_worker@localhost:5432/support_platform_test', autocommit=True) as wconn:
+                  for bad_wsql in (
+                      'ALTER ROLE webhook_worker BYPASSRLS',
+                      'SET ROLE webhook_discovery_owner',
+                      'SELECT * FROM public.webhook_scheduler_state',
+                      'GRANT EXECUTE ON FUNCTION public.webhook_worker_discover_due_orgs(timestamptz, integer) TO PUBLIC',
+                  ):
+                      try:
+                          wconn.execute(bad_wsql)
+                          raise SystemExit(f'ERROR: webhook_worker unexpectedly succeeded: {bad_wsql}')
+                      except psycopg.errors.InsufficientPrivilege:
+                          pass
+                  print('VERIFIED: unprivileged webhook_worker blocked from privileged mutations & scheduler state.')
+          except Exception as exc:
+              msg = traceback.format_exc().replace('\n', '%0A')
+              print(f'::error title=PG Provisioning Error::{msg}')
+              raise
           "
 
       - name: Run full Pytest suite including PostgreSQL RLS tests (non-superuser role)
