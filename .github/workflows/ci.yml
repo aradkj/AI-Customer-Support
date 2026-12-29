@@ -309,7 +309,7 @@ jobs:
           run_tamper_case "wrong_cmd" "DROP POLICY organizations_tenant_isolation ON public.organizations; CREATE POLICY organizations_tenant_isolation ON public.organizations FOR SELECT USING (current_setting('app.rls_bypass', true) = 'true' OR id = current_setting('app.current_org_id', true));"
           run_tamper_case "altered_pred" "ALTER POLICY organizations_tenant_isolation ON public.organizations USING (current_setting('app.rls_bypass', true) = 'true' OR id <> current_setting('app.current_org_id', true));"
           run_tamper_case "missing_pol" "DROP POLICY organizations_tenant_isolation ON public.organizations;"
-          run_tamper_case "missing_idx" "DROP INDEX public.ix_tickets_org_status;"
+          run_tamper_case "missing_idx" "DROP INDEX public.ix_tickets_org_status_priority;"
           run_tamper_case "missing_col" "ALTER TABLE public.tickets DROP COLUMN organization_id CASCADE;"
           echo "VERIFIED: All PostgreSQL backup/restore positive & 15 negative CI tests passed."
 
