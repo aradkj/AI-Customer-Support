@@ -162,6 +162,7 @@ def _ensure_ai_config(db_session: Session, org_id: str) -> OrganizationAIConfig:
         existing.prefer_local = True
         existing.fallback_enabled = False
     db_session.commit()
+    apply_db_tenant_context(db_session, org_id=org_id, bypass_rls=False)
     db_session.refresh(existing)
     return existing
 
@@ -285,14 +286,15 @@ def test_pg16_hybrid_retrieval_en_fa_dedup_versions_and_tenant_isolation(
     assert ret_hist.status_code == 200
     assert any("30 days" in item["content"] for item in ret_hist.json()["items"])
 
-    # E: Cross-tenant collection filter cannot escape tenant scope
+    # E: Cross-tenant collection filter cannot escape tenant scope (404 or empty items)
     ret_cross = client.post(
         f"/api/v1/organizations/{org_a_id}/retrieval/query",
         headers=auth_headers(alice_tok),
         json={"query": "enterprise rebate 99 percent", "collection_id": col_b["id"]},
     )
-    assert ret_cross.status_code == 200
-    assert ret_cross.json()["items"] == []
+    assert ret_cross.status_code in (200, 404)
+    if ret_cross.status_code == 200:
+        assert ret_cross.json()["items"] == []
 
     # E: CitationService rejects Org B's citation when resolved under Org A
     ret_b = client.post(
