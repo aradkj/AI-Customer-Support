@@ -312,7 +312,11 @@ jobs:
             psql -d postgres -v ON_ERROR_STOP=1 -c "DROP DATABASE IF EXISTS \"${src_db}\";" > /dev/null
             psql -d postgres -v ON_ERROR_STOP=1 -c "CREATE DATABASE \"${src_db}\";" > /dev/null
             pg_restore --no-owner --no-privileges --dbname="${src_db}" "$DUMP_FILE" > /dev/null
-            psql -d "${src_db}" -v ON_ERROR_STOP=1 -c "${tamper_sql}" > /dev/null
+            if ! psql -d "${src_db}" -v ON_ERROR_STOP=1 -c "${tamper_sql}" > "/tmp/pg_backup_ci/setup_${case_name}.log" 2>&1; then
+              msg=$(cat "/tmp/pg_backup_ci/setup_${case_name}.log" | sed ':a;N;$!ba;s/\n/%0A/g')
+              echo "::error title=Tamper Setup Failed (${case_name})::${msg}"
+              exit 1
+            fi
             if PGDATABASE="${src_db}" pwsh -NoProfile -File ../scripts/verify_pg_backup_restore.ps1 \
               -VerifyDbName "${verify_db}" \
               -CatalogManifest /tmp/expected_rls_catalog_pg16.json \
@@ -350,7 +354,7 @@ jobs:
           run_tamper_case "missing_pk" "ALTER TABLE public.ticket_counters DROP CONSTRAINT ticket_counters_pkey;"
           run_tamper_case "missing_fk" "ALTER TABLE public.tickets DROP CONSTRAINT tickets_organization_id_fkey;"
           run_tamper_case "fk_action" "ALTER TABLE public.tickets DROP CONSTRAINT tickets_organization_id_fkey, ADD CONSTRAINT tickets_organization_id_fkey FOREIGN KEY (organization_id) REFERENCES public.organizations(id) ON DELETE RESTRICT;"
-          run_tamper_case "missing_uq" "ALTER TABLE public.organizations DROP CONSTRAINT organizations_slug_key;"
+          run_tamper_case "missing_uq" "ALTER TABLE public.organizations DROP CONSTRAINT uq_organizations_slug;"
           run_tamper_case "missing_idx" "DROP INDEX public.ix_tickets_org_status_priority;"
           run_tamper_case "idx_col_order" "DROP INDEX public.ix_tickets_org_status_priority; CREATE INDEX ix_tickets_org_status_priority ON public.tickets (status, organization_id, priority);"
           run_tamper_case "idx_predicate" "DROP INDEX public.ix_tickets_org_status_priority; CREATE INDEX ix_tickets_org_status_priority ON public.tickets (organization_id, status, priority) WHERE status <> 'closed';"
