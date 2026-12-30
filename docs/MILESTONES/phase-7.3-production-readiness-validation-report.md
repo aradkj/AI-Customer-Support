@@ -5,12 +5,14 @@
 - **Starting HEAD:** `7dbacd9ee0d2aaa75753897871bc6e0b12ed33b6` (prior impl `b9bf695314ca9eb5c1a68707562ae7be33b5bfcb`, CI `52763855499` 5/5 passed)
 - **Implementation Commit:** `7989d303f82e4b5a61820d9f4e4dd568bd395035`
 - **Corrective CI Fix Commit:** `5873f6ee8b7bd04b0ddb50081b779fc3727af4ce` — check webhook encryption keys before `DATABASE_URL` & use PostgreSQL URL in valid-production test fixtures
+- **Phase 7.3.1 Hardening Commit:** `3ed00ff6aa3731083676575fe5ddc9a013817dc0` — replaced SQLite blacklist with strict `postgresql+psycopg` allowlist via `sqlalchemy.engine.make_url()`, credential-redacted errors, 16 rejected-URL regression tests, and `create_app()` startup-path enforcement test
 - **Verified CI Run (`5873f6e`):** [`52766206726`](https://github.com/aradkj/AI-Customer-Support/actions/runs/52766206726) — **`completed / success` (5/5 jobs)**
-  - `163319111644` | `Backend (Lint, Migrations, Tests)` | `success`
-  - `163319128543` | `PostgreSQL Migrations & RLS Integration Tests` | `success`
-  - `163319129802` | `Frontend (Typecheck & Build)` | `success`
-  - `163319111408` | `Validate Docker Compose` | `success`
-  - `163319111435` | `Browser E2E (Playwright)` | `success`
+- **Final Verified CI Run (`3ed00ff`):** [`52768411471`](https://github.com/aradkj/AI-Customer-Support/actions/runs/52768411471) — **`completed / success` (5/5 jobs)**
+  - `163326635146` | `Backend (Lint, Migrations, Tests)` | `success`
+  - `163326634979` | `PostgreSQL Migrations & RLS Integration Tests` | run conclusion `success`
+  - `163326634651` | `Frontend (Typecheck & Build)` | `success`
+  - `163326635073` | `Validate Docker Compose` | `success`
+  - `163326635237` | `Browser E2E (Playwright)` | `success`
 - **Architecture:** Modular Monolith + single-agent LangGraph workflow (preserved).
 
 ---
