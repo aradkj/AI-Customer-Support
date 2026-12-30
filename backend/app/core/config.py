@@ -6,6 +6,9 @@ from typing import Literal
 
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy.engine import make_url
+
+_ALLOWED_PROD_DB_DRIVERS: frozenset[str] = frozenset({"postgresql+psycopg"})
 
 
 class Settings(BaseSettings):
@@ -192,6 +195,27 @@ class Settings(BaseSettings):
                     secret, label=f"WEBHOOK_ENCRYPTION_PREVIOUS_KEYS[{kid}]"
                 )
 
+    @staticmethod
+    def _validate_production_database_url(database_url: str) -> None:
+        """Strictly allowlist supported PostgreSQL URL schemes without leaking credentials."""
+        cleaned = (database_url or "").strip()
+        if not cleaned:
+            raise ValueError(
+                "DATABASE_URL must use a supported PostgreSQL scheme (postgresql+psycopg) "
+                "in production."
+            )
+        try:
+            parsed = make_url(cleaned)
+        except Exception as exc:
+            raise ValueError("DATABASE_URL is malformed and cannot be parsed safely.") from exc
+        if parsed.drivername not in _ALLOWED_PROD_DB_DRIVERS:
+            raise ValueError(
+                "DATABASE_URL must use an explicitly supported PostgreSQL scheme "
+                f"({', '.join(sorted(_ALLOWED_PROD_DB_DRIVERS))}) in production."
+            )
+        if not parsed.host or not parsed.database:
+            raise ValueError("DATABASE_URL must specify both host and database name in production.")
+
     def validate_production_safety(self) -> None:
         """Fail fast if unsafe defaults or non-production backends are used in production."""
         if self.is_production:
@@ -200,8 +224,7 @@ class Settings(BaseSettings):
                 raise ValueError("DEBUG must be false in production.")
         self.validate_webhook_encryption_config()
         if self.is_production:
-            if self.database_url.strip().lower().startswith("sqlite"):
-                raise ValueError("DATABASE_URL must use PostgreSQL (not SQLite) in production.")
+            self._validate_production_database_url(self.database_url)
             if "*" in self.cors_origins:
                 raise ValueError("ALLOWED_ORIGINS must not contain wildcard '*' in production.")
 

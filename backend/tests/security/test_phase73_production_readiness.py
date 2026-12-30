@@ -1,4 +1,5 @@
-"""Phase 7.3 tests: fail-closed production safety, readiness degradation & Compose checks."""
+"""Phase 7.3 & 7.3.1 tests: strict production DB URL allowlisting, startup-path enforcement,
+readiness degradation, and Docker Compose checks."""
 
 from pathlib import Path
 from unittest.mock import patch
@@ -7,6 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.core.config import Settings
+from app.main import create_app
 
 
 class _DownRedisBus:
@@ -46,17 +48,63 @@ def test_production_safety_rejects_unsafe_defaults_and_accepts_hardened_config()
     with pytest.raises(ValueError, match="entropy"):
         Settings(**bad_entropy).validate_production_safety()  # type: ignore[arg-type]
 
-    # SQLite rejected in production
-    bad_db = _valid_prod_kwargs()
-    bad_db["database_url"] = "sqlite:///./prod.db"
-    with pytest.raises(ValueError, match="PostgreSQL"):
-        Settings(**bad_db).validate_production_safety()  # type: ignore[arg-type]
+    # DEBUG=true rejected
+    bad_debug = _valid_prod_kwargs()
+    bad_debug["debug"] = True
+    with pytest.raises(ValueError, match="DEBUG"):
+        Settings(**bad_debug).validate_production_safety()  # type: ignore[arg-type]
 
     # Wildcard CORS rejected in production
     bad_cors = _valid_prod_kwargs()
     bad_cors["allowed_origins"] = "*"
     with pytest.raises(ValueError, match="wildcard"):
         Settings(**bad_cors).validate_production_safety()  # type: ignore[arg-type]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "bad_url",
+    [
+        "",
+        "   ",
+        "not-a-valid-url",
+        "sqlite:///./prod.db",
+        "sqlite:///:memory:",
+        "mysql://root:SuperSecretPw123@db.internal:3306/support",
+        "mysql+pymysql://root:SuperSecretPw123@db.internal:3306/support",
+        "mariadb://root:SuperSecretPw123@db.internal:3306/support",
+        "mssql+pyodbc://sa:SuperSecretPw123@db.internal:1433/support",
+        "oracle+cx_oracle://u:SuperSecretPw123@db.internal:1521/support",
+        "postgresql://user:SuperSecretPw123@db.internal:5432/support",
+        "postgresql+psycopg2://user:SuperSecretPw123@db.internal:5432/support",
+        "postgresql+asyncpg://user:SuperSecretPw123@db.internal:5432/support",
+        "unknown+driver://user:SuperSecretPw123@db.internal:5432/support",
+        "postgresql+psycopg:///support",
+        "postgresql+psycopg://user:SuperSecretPw123@db.internal:5432/",
+    ],
+)
+def test_production_database_url_strict_allowlist_and_secret_redaction(bad_url: str) -> None:
+    kwargs = _valid_prod_kwargs()
+    kwargs["database_url"] = bad_url
+    with pytest.raises(ValueError) as exc_info:
+        Settings(**kwargs).validate_production_safety()  # type: ignore[arg-type]
+    msg = str(exc_info.value)
+    assert "SuperSecretPw123" not in msg
+    assert "db.internal" not in msg
+
+
+@pytest.mark.unit
+def test_create_app_enforces_production_validation_before_engine_creation() -> None:
+    kwargs = _valid_prod_kwargs()
+    kwargs["database_url"] = "mysql://user:TopSecretPass@db.internal:3306/support"
+    injected = Settings(**kwargs)  # type: ignore[arg-type]
+
+    with (
+        patch("app.main.build_engine") as mock_build_engine,
+        pytest.raises(ValueError, match="postgresql\\+psycopg"),
+    ):
+        create_app(settings=injected)
+    mock_build_engine.assert_not_called()
 
 
 @pytest.mark.integration
