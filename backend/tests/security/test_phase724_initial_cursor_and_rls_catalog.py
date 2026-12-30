@@ -1,7 +1,6 @@
 """Phase 7.2.4 tests: initial cursor zero retention, per-org InMemory sequencing,
 oversized cursor validation, real Redis trim tests & canonical RLS catalog reproducibility."""
 
-import json
 import os
 import sys
 from pathlib import Path
@@ -216,19 +215,43 @@ def test_real_redis_initial_cursor_zero_after_exact_xtrim() -> None:
 
 
 @pytest.mark.unit
-def test_canonical_rls_catalog_matches_migrations_reproducibly() -> None:
+def test_pg_catalog_generator_preserves_parentheses_and_rejects_sqlite() -> None:
     repo_root = Path(__file__).resolve().parents[3]
-    manifest_path = repo_root / "docs" / "OPERATIONS" / "expected_rls_catalog.json"
-    committed = json.loads(manifest_path.read_text(encoding="utf-8"))
-
     sys.path.insert(0, str(repo_root / "scripts"))
     try:
-        from generate_rls_catalog import build_manifest  # noqa: PLC0415
+        from generate_rls_catalog import extract_pg_catalog, normalize_ws_only  # noqa: PLC0415
 
-        generated = build_manifest()
+        # Parentheses MUST NEVER be stripped (Boolean grouping changes semantics!)
+        assert normalize_ws_only("A OR (B AND C)") != normalize_ws_only("(A OR B) AND C")
+        assert normalize_ws_only("A  OR\n (B AND C)") == "A OR (B AND C)"
+
+        # SQLite URL MUST be rejected fail-closed!
+        with pytest.raises(RuntimeError, match="PostgreSQL"):
+            extract_pg_catalog("sqlite:///./nope.db")
     finally:
         sys.path.pop(0)
 
-    assert committed == generated
-    assert len(committed["table_specs"]) == 25
-    assert committed["schema_version"] == "phase7.2.4-v1"
+
+@pytest.mark.integration
+def test_pg_native_catalog_extraction_on_real_postgresql() -> None:
+    db_url = os.environ.get("TEST_DATABASE_URL", "")
+    if not db_url.startswith("postgresql"):
+        pytest.skip("PostgreSQL TEST_DATABASE_URL not configured (runs in CI on pgvector:pg16)")
+
+    repo_root = Path(__file__).resolve().parents[3]
+    sys.path.insert(0, str(repo_root / "scripts"))
+    try:
+        from generate_rls_catalog import extract_pg_catalog  # noqa: PLC0415
+
+        catalog = extract_pg_catalog(db_url)
+    finally:
+        sys.path.pop(0)
+
+    assert catalog["generated_from"] == "postgresql_system_catalogs"
+    assert catalog["pg_major_version"] == 16
+    assert len(catalog["table_specs"]) == 25
+    assert any(e["extname"] == "vector" for e in catalog["required_extensions"])
+    orgs = next(s for s in catalog["table_specs"] if s["table"] == "organizations")
+    assert orgs["rls_enabled"] is True and orgs["rls_forced"] is True
+    assert len(orgs["policies"]) == 1
+    assert "current_setting('app.current_org_id'" in orgs["policies"][0]["qual"]

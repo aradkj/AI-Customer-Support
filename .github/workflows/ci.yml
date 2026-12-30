@@ -194,7 +194,30 @@ jobs:
           fi
           exit $code
 
-      - name: Execute real PostgreSQL backup & isolated restore drill (pwsh + negative tests)
+      - name: Generate PostgreSQL-native canonical catalog & verify reproducibility across clean DBs
+        run: |
+          set -euo pipefail
+          export PGHOST=localhost PGPORT=5432 PGUSER=support PGPASSWORD=support
+          psql -d postgres -v ON_ERROR_STOP=1 -c "DROP DATABASE IF EXISTS support_platform_catalog_ref;"
+          psql -d postgres -v ON_ERROR_STOP=1 -c "CREATE DATABASE support_platform_catalog_ref;"
+          DATABASE_URL="postgresql+psycopg://support:support@localhost:5432/support_platform_catalog_ref" alembic upgrade head
+          python ../scripts/generate_rls_catalog.py \
+            --database-url "postgresql+psycopg://support:support@localhost:5432/support_platform_catalog_ref" \
+            --output /tmp/expected_rls_catalog_pg16.json
+          # Cross-check against the independently migrated support_platform_test database!
+          python ../scripts/generate_rls_catalog.py \
+            --database-url "postgresql+psycopg://support:support@localhost:5432/support_platform_test" \
+            --verify /tmp/expected_rls_catalog_pg16.json
+          psql -d postgres -v ON_ERROR_STOP=1 -c "DROP DATABASE support_platform_catalog_ref;"
+
+      - name: Upload PostgreSQL-native catalog artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: expected-rls-catalog-pg16
+          path: /tmp/expected_rls_catalog_pg16.json
+          if-no-files-found: error
+
+      - name: Execute real PostgreSQL backup & isolated restore drill (pwsh + 24 adversarial tamper drills)
         env:
           PGHOST: localhost
           PGPORT: "5432"
@@ -219,10 +242,11 @@ jobs:
           pg_restore --version
           mkdir -p /tmp/pg_backup_ci
 
-          # 1. Positive end-to-end drill with strict row counts & canonical 25-table RLS policy verification
+          # 1. Positive end-to-end drill with strict row counts & PG-native exact RLS/schema verification
           set +e
           pwsh -NoProfile -File ../scripts/verify_pg_backup_restore.ps1 \
             -VerifyDbName support_platform_restore_verify_ci \
+            -CatalogManifest /tmp/expected_rls_catalog_pg16.json \
             -BackupDir /tmp/pg_backup_ci \
             -StrictRowCounts > /tmp/pg_backup_ci/positive.log 2>&1
           drill_rc=$?
@@ -242,20 +266,20 @@ jobs:
           test "$(psql -d support_platform_test -tAc "SELECT version_num FROM public.alembic_version LIMIT 1")" != ""
 
           # 2. Negative: invalid VerifyDbName
-          if pwsh -NoProfile -File ../scripts/verify_pg_backup_restore.ps1 -VerifyDbName "bad_db_name" -BackupDir /tmp/pg_backup_ci; then
+          if pwsh -NoProfile -File ../scripts/verify_pg_backup_restore.ps1 -VerifyDbName "bad_db_name" -CatalogManifest /tmp/expected_rls_catalog_pg16.json -BackupDir /tmp/pg_backup_ci; then
             echo "::error::Invalid VerifyDbName unexpectedly succeeded"
             exit 1
           fi
 
           # 3. Negative: source/target DB collision
-          if PGDATABASE=support_platform_restore_verify_ci pwsh -NoProfile -File ../scripts/verify_pg_backup_restore.ps1 -VerifyDbName support_platform_restore_verify_ci -BackupDir /tmp/pg_backup_ci; then
+          if PGDATABASE=support_platform_restore_verify_ci pwsh -NoProfile -File ../scripts/verify_pg_backup_restore.ps1 -VerifyDbName support_platform_restore_verify_ci -CatalogManifest /tmp/expected_rls_catalog_pg16.json -BackupDir /tmp/pg_backup_ci; then
             echo "::error::Source/target collision unexpectedly succeeded"
             exit 1
           fi
 
           # 4. Negative: existing verification DB must NOT be overwritten or dropped
           psql -d postgres -v ON_ERROR_STOP=1 -c "CREATE DATABASE support_platform_restore_verify_exist;"
-          if pwsh -NoProfile -File ../scripts/verify_pg_backup_restore.ps1 -VerifyDbName support_platform_restore_verify_exist -BackupDir /tmp/pg_backup_ci; then
+          if pwsh -NoProfile -File ../scripts/verify_pg_backup_restore.ps1 -VerifyDbName support_platform_restore_verify_exist -CatalogManifest /tmp/expected_rls_catalog_pg16.json -BackupDir /tmp/pg_backup_ci; then
             echo "::error::Existing verification DB unexpectedly succeeded"
             exit 1
           fi
@@ -263,7 +287,7 @@ jobs:
           psql -d postgres -v ON_ERROR_STOP=1 -c "DROP DATABASE support_platform_restore_verify_exist;"
 
           # 5. Negative: missing PGDATABASE
-          if env -u PGDATABASE pwsh -NoProfile -File ../scripts/verify_pg_backup_restore.ps1 -BackupDir /tmp/pg_backup_ci; then
+          if env -u PGDATABASE pwsh -NoProfile -File ../scripts/verify_pg_backup_restore.ps1 -CatalogManifest /tmp/expected_rls_catalog_pg16.json -BackupDir /tmp/pg_backup_ci; then
             echo "::error::Missing PGDATABASE unexpectedly succeeded"
             exit 1
           fi
@@ -272,13 +296,14 @@ jobs:
           echo "not-a-valid-pg-dump" > /tmp/pg_backup_ci/corrupt.dump
           if pwsh -NoProfile -File ../scripts/verify_pg_backup_restore.ps1 \
             -VerifyDbName support_platform_restore_verify_corrupt \
+            -CatalogManifest /tmp/expected_rls_catalog_pg16.json \
             -BackupFileToRestore /tmp/pg_backup_ci/corrupt.dump \
             -BackupDir /tmp/pg_backup_ci; then
             echo "::error::Corrupt archive unexpectedly succeeded"
             exit 1
           fi
 
-          # 7. Negative PostgreSQL tampering drills (10 real catalog/policy bypass cases)
+          # 7. Real PostgreSQL adversarial tampering drills (14 RLS policy + 10 schema cases)
           run_tamper_case() {
             local case_name="$1"
             local tamper_sql="$2"
@@ -290,6 +315,7 @@ jobs:
             psql -d "${src_db}" -v ON_ERROR_STOP=1 -c "${tamper_sql}" > /dev/null
             if PGDATABASE="${src_db}" pwsh -NoProfile -File ../scripts/verify_pg_backup_restore.ps1 \
               -VerifyDbName "${verify_db}" \
+              -CatalogManifest /tmp/expected_rls_catalog_pg16.json \
               -BackupDir /tmp/pg_backup_ci > "/tmp/pg_backup_ci/tamper_${case_name}.log" 2>&1; then
               echo "::error::Tamper case '${case_name}' unexpectedly PASSED verification!"
               cat "/tmp/pg_backup_ci/tamper_${case_name}.log"
@@ -301,17 +327,35 @@ jobs:
             echo "VERIFIED tamper rejected: ${case_name}"
           }
 
+          # A. 14 RLS policy tampering cases
           run_tamper_case "using_true" "ALTER POLICY organizations_tenant_isolation ON public.organizations USING (true);"
+          run_tamper_case "using_double_true" "ALTER POLICY organizations_tenant_isolation ON public.organizations USING ((true));"
           run_tamper_case "using_true_or" "ALTER POLICY organizations_tenant_isolation ON public.organizations USING (true OR id = current_setting('app.current_org_id', true));"
+          run_tamper_case "using_or_true" "ALTER POLICY organizations_tenant_isolation ON public.organizations USING (id = current_setting('app.current_org_id', true) OR true);"
           run_tamper_case "check_true_or" "ALTER POLICY organizations_tenant_isolation ON public.organizations WITH CHECK (true OR id = current_setting('app.current_org_id', true));"
-          run_tamper_case "extra_policy" "CREATE POLICY extra_open_select ON public.organizations FOR SELECT USING (true);"
+          run_tamper_case "bool_grouping" "ALTER POLICY organizations_tenant_isolation ON public.organizations USING ((current_setting('app.rls_bypass', true) = 'true' OR id = current_setting('app.current_org_id', true)) AND true);"
+          run_tamper_case "altered_pred" "ALTER POLICY organizations_tenant_isolation ON public.organizations USING (current_setting('app.rls_bypass', true) = 'true' OR id <> current_setting('app.current_org_id', true));"
+          run_tamper_case "wrong_guc" "ALTER POLICY organizations_tenant_isolation ON public.organizations USING (current_setting('app.rls_bypass', true) = 'true' OR id = current_setting('app.other_org_id', true));"
           run_tamper_case "wrong_role" "DROP POLICY organizations_tenant_isolation ON public.organizations; CREATE POLICY organizations_tenant_isolation ON public.organizations FOR ALL TO app_runtime USING (current_setting('app.rls_bypass', true) = 'true' OR id = current_setting('app.current_org_id', true)) WITH CHECK (current_setting('app.rls_bypass', true) = 'true' OR id = current_setting('app.current_org_id', true));"
           run_tamper_case "wrong_cmd" "DROP POLICY organizations_tenant_isolation ON public.organizations; CREATE POLICY organizations_tenant_isolation ON public.organizations FOR SELECT USING (current_setting('app.rls_bypass', true) = 'true' OR id = current_setting('app.current_org_id', true));"
-          run_tamper_case "altered_pred" "ALTER POLICY organizations_tenant_isolation ON public.organizations USING (current_setting('app.rls_bypass', true) = 'true' OR id <> current_setting('app.current_org_id', true));"
           run_tamper_case "missing_pol" "DROP POLICY organizations_tenant_isolation ON public.organizations;"
-          run_tamper_case "missing_idx" "DROP INDEX public.ix_tickets_org_status_priority;"
+          run_tamper_case "extra_policy" "CREATE POLICY extra_open_select ON public.organizations FOR SELECT USING (true);"
+          run_tamper_case "restrictive_swap" "DROP POLICY organizations_tenant_isolation ON public.organizations; CREATE POLICY organizations_tenant_isolation ON public.organizations AS RESTRICTIVE FOR ALL USING (current_setting('app.rls_bypass', true) = 'true' OR id = current_setting('app.current_org_id', true)) WITH CHECK (current_setting('app.rls_bypass', true) = 'true' OR id = current_setting('app.current_org_id', true));"
+          run_tamper_case "missing_check" "DROP POLICY organizations_tenant_isolation ON public.organizations; CREATE POLICY organizations_tenant_isolation ON public.organizations FOR ALL USING (current_setting('app.rls_bypass', true) = 'true' OR id = current_setting('app.current_org_id', true));"
+
+          # B. 10 Schema tampering cases
           run_tamper_case "missing_col" "ALTER TABLE public.tickets DROP COLUMN organization_id CASCADE;"
-          echo "VERIFIED: All PostgreSQL backup/restore positive & 15 negative CI tests passed."
+          run_tamper_case "wrong_col_type" "ALTER TABLE public.organizations ALTER COLUMN name TYPE varchar(100);"
+          run_tamper_case "col_nullable" "ALTER TABLE public.organizations ALTER COLUMN name DROP NOT NULL;"
+          run_tamper_case "missing_pk" "ALTER TABLE public.ticket_counters DROP CONSTRAINT ticket_counters_pkey;"
+          run_tamper_case "missing_fk" "ALTER TABLE public.tickets DROP CONSTRAINT tickets_organization_id_fkey;"
+          run_tamper_case "fk_action" "ALTER TABLE public.tickets DROP CONSTRAINT tickets_organization_id_fkey, ADD CONSTRAINT tickets_organization_id_fkey FOREIGN KEY (organization_id) REFERENCES public.organizations(id) ON DELETE RESTRICT;"
+          run_tamper_case "missing_uq" "ALTER TABLE public.organizations DROP CONSTRAINT organizations_slug_key;"
+          run_tamper_case "missing_idx" "DROP INDEX public.ix_tickets_org_status_priority;"
+          run_tamper_case "idx_col_order" "DROP INDEX public.ix_tickets_org_status_priority; CREATE INDEX ix_tickets_org_status_priority ON public.tickets (status, organization_id, priority);"
+          run_tamper_case "idx_predicate" "DROP INDEX public.ix_tickets_org_status_priority; CREATE INDEX ix_tickets_org_status_priority ON public.tickets (organization_id, status, priority) WHERE status <> 'closed';"
+
+          echo "VERIFIED: Positive drill + 5 safety checks + 14 RLS policy + 10 schema adversarial tampering drills ALL PASSED."
 
   frontend:
     name: Frontend (Typecheck & Build)
