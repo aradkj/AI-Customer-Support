@@ -313,6 +313,41 @@ def _create_isolated_eval_db() -> tuple[
     return engine, factory, org, ai_cfg
 
 
+def compute_eval_statuses(
+    *,
+    exec_errors: int,
+    failed_count: int,
+    case_count: int,
+) -> tuple[str, str]:
+    """Compute truthful (execution_status, evaluation_status) pairs.
+
+    Invariant: ``execution_status == "partial"`` can NEVER yield
+    ``evaluation_status == "passed"``.
+    """
+    if case_count <= 0 or exec_errors >= case_count:
+        return "failed", "not_evaluated"
+    if exec_errors > 0:
+        return "partial", ("failed" if failed_count > 0 else "inconclusive")
+    return "completed", ("failed" if failed_count > 0 else "passed")
+
+
+def exit_code_for_langgraph_report(report: dict[str, Any]) -> int:
+    """Map a LangGraph evaluation report to a deterministic CLI exit code."""
+    exec_status = report.get("execution_status")
+    eval_status = report.get("evaluation_status")
+    if exec_status == "blocked_no_live_provider":
+        return 2
+    if exec_status == "failed":
+        return 1
+    if exec_status == "partial":
+        return 3
+    if eval_status == "failed":
+        return 4
+    if exec_status == "completed" and eval_status == "passed":
+        return 0
+    return 1
+
+
 def run_langgraph_evaluation(
     *,
     provider_id: str,
@@ -494,11 +529,10 @@ def run_langgraph_evaluation(
         if latencies_ms
         else 0.0
     )
-    exec_status = (
-        "completed" if exec_errors == 0 else ("partial" if exec_errors < len(dataset) else "failed")
-    )
-    eval_status = (
-        "not_evaluated" if exec_status == "failed" else ("failed" if failed_count > 0 else "passed")
+    exec_status, eval_status = compute_eval_statuses(
+        exec_errors=exec_errors,
+        failed_count=failed_count,
+        case_count=len(dataset),
     )
     return {
         "dataset_version": LANGGRAPH_EVAL_DATASET_VERSION,
@@ -534,15 +568,7 @@ def main(argv: list[str] | None = None) -> int:
         Path(args.output).write_text(rendered, encoding="utf-8")
     else:
         print(rendered)
-    if report["execution_status"] == "blocked_no_live_provider":
-        return 2
-    if report["execution_status"] == "failed":
-        return 1
-    if report["execution_status"] == "partial":
-        return 3
-    if report["evaluation_status"] == "failed":
-        return 4
-    return 0
+    return exit_code_for_langgraph_report(report)
 
 
 if __name__ == "__main__":
