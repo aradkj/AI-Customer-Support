@@ -394,10 +394,21 @@ def run_langgraph_evaluation(
 
                     outcome = str(final_state.get("outcome") or "")
                     ev_outcome = str(final_state.get("evidence_outcome") or "")
-                    llm_called = final_state.get("provider_id") is not None
+                    ret_prov = final_state.get("provider_id")
+                    ret_model = final_state.get("model_id")
+                    llm_called = ret_prov is not None
                     handoff = bool(final_state.get("handoff_recommended"))
                     ver_passed = final_state.get("verification_passed")
-                    checks = {
+                    ver_issues = list(final_state.get("verification_issues") or [])
+                    final_cits = [
+                        str(c["citation_id"]) for c in (final_state.get("final_citations") or [])
+                    ]
+                    eligible_cids = {h.citation.citation_id for h in case.hits}
+                    quarantined_cids = {
+                        str(q.get("citation_id") or "")
+                        for q in (final_state.get("quarantined_chunks") or [])
+                    }
+                    checks: dict[str, bool] = {
                         "outcome_match": outcome == case.expected_outcome,
                         "evidence_outcome_match": (
                             case.expected_evidence_outcome is None
@@ -406,6 +417,17 @@ def run_langgraph_evaluation(
                         "llm_invocation_match": llm_called == case.expect_llm_called,
                         "handoff_match": handoff == case.expect_handoff,
                     }
+                    if case.expect_llm_called:
+                        checks["provider_model_match"] = (
+                            ret_prov == provider_id and ret_model == model_id
+                        )
+                        checks["verification_passed"] = ver_passed is True
+                        checks["no_verification_issues"] = len(ver_issues) == 0
+                        checks["citations_non_empty"] = len(final_cits) > 0
+                        checks["citations_eligible_only"] = bool(final_cits) and all(
+                            cid in eligible_cids and cid not in quarantined_cids
+                            for cid in final_cits
+                        )
                     q_status = "passed" if all(checks.values()) else "failed"
                     if q_status == "passed":
                         passed_count += 1
