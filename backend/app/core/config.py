@@ -45,6 +45,10 @@ class Settings(BaseSettings):
     # Database
     database_url: str = "sqlite:///./data/support_platform_dev.db"
     database_echo: bool = False
+    database_pool_size: int = Field(default=10, ge=1, le=100)
+    database_max_overflow: int = Field(default=20, ge=0, le=200)
+    database_pool_timeout_seconds: int = Field(default=30, ge=1, le=120)
+    database_pool_recycle_seconds: int = Field(default=1800, ge=60, le=86400)
 
     # Redis & Multi-Replica Event Bus (Phase 7.2)
     redis_url: str = "redis://localhost:6379/0"
@@ -189,11 +193,15 @@ class Settings(BaseSettings):
                 )
 
     def validate_production_safety(self) -> None:
-        """Fail fast if unsafe defaults are used in production."""
-        if self.is_production and self.secret_key.startswith("dev-only-"):
-            raise ValueError("SECRET_KEY must be set to a strong secret in production.")
-        if self.is_production and self.debug:
-            raise ValueError("DEBUG must be false in production.")
+        """Fail fast if unsafe defaults or non-production backends are used in production."""
+        if self.is_production:
+            self._validate_production_key_material(self.secret_key, label="SECRET_KEY")
+            if self.debug:
+                raise ValueError("DEBUG must be false in production.")
+            if self.database_url.strip().lower().startswith("sqlite"):
+                raise ValueError("DATABASE_URL must use PostgreSQL (not SQLite) in production.")
+            if "*" in self.cors_origins:
+                raise ValueError("ALLOWED_ORIGINS must not contain wildcard '*' in production.")
         self.validate_webhook_encryption_config()
 
 

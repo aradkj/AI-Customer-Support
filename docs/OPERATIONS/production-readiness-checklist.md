@@ -1,19 +1,33 @@
-# Production Readiness Checklist (Phase 7)
+# Production Readiness Checklist (Phase 7.3)
 
 | Requirement | Status | Evidence / Notes |
 | --- | --- | --- |
-| Modular Monolith + single-agent LangGraph preserved | **PASS** | Unchanged across Phases 0–7; no multi-agent orchestration introduced. |
+| Modular Monolith + single-agent LangGraph preserved | **PASS** | Unchanged across Phases 0–7.3; no multi-agent orchestration introduced. |
 | Tenant isolation + PostgreSQL `FORCE RLS` | **PASS** | Verified on `pgvector:pg16` under `app_runtime` & `webhook_worker` (`NOSUPERUSER NOBYPASSRLS`). |
-| Least-privilege worker & `SECURITY DEFINER` boundary | **PASS** | Phases 6.2.1–6.2.2.1.3; CI runs real `docs/OPERATIONS/webhook-worker-roles.sql` under both bootstrap and `webhook_deployer`. |
+| Least-privilege worker & `SECURITY DEFINER` boundary | **PASS** | Phases 6.2.1–6.2.2.1.3; CI runs real `docs/OPERATIONS/webhook-worker-roles.sql` under bootstrap and `webhook_deployer`. |
 | Fair >100-tenant round-robin scheduling | **PASS** | `0012_phase6_2_2_fair_scheduler` + 115-org starvation test & 2-worker concurrency test. |
-| SSE replay ordering race remediated | **PASS** | Fixed in Phase 7 (`bus.py`); atomic replay+register under lock + monotonic `_last_seq` + `resync_required`. |
-| Bounded outbound webhook response handling | **PASS** | Fixed in Phase 7 (`service.py`); streaming read capped by `webhook_max_response_bytes` (64 KiB). |
-| SSRF pinned-IP + global IP (`100.64.0.0/10`) policy | **PASS** | `security.py`; zero second DNS lookup, redirects/proxies disabled, strict host/port binding. |
+| Multi-replica Redis Streams EventBus & atomic replay handoff | **PASS** | Phases 7.2–7.2.4; Lua atomic publish & snapshot handoff, initial cursor `0` retention, per-org sequencing parity, verified on live `redis:7-alpine` in CI. |
+| Versioned SSE replay contract (`once=true` & streaming) | **PASS** | 6-state `ReplayStatus` contract, strict int64/length-capped `Last-Event-ID`, `resync_required` wire control event. |
+| Canonical PostgreSQL-native RLS & schema catalog | **PASS** | Phases 7.2.5–7.2.5.2; committed [expected_rls_catalog.json](file:///c:/AI/AI-Customer-Support/docs/OPERATIONS/expected_rls_catalog.json) (`SHA-256: f878eafb...81423`, `phase7.2.5-pg16-v1`, 25 tables) unconditionally hard-verified in CI with zero legacy warnings. |
+| PostgreSQL 16 `pg_dump` / `pg_restore` + bidirectional drill | **PASS** | Real `pwsh` drill executed in CI against `pgvector:pg16` + `postgresql-client-16`: positive strict drill + **38 negative/adversarial checks** (5 safety + 14 RLS + 10 schema + 9 bidirectional). |
+| Production fail-closed config validation | **PASS** | Phase 7.3; rejects weak/placeholder `SECRET_KEY`, `DEBUG=true`, `sqlite://` DB URL, wildcard CORS `*`, and weak encryption keys/key-ring entries in production. |
+| PostgreSQL connection pool tuning & readiness `503` degradation | **PASS** | Phase 7.3; configurable `pool_size`/`max_overflow`/`pool_timeout`/`pool_recycle` + tested HTTP `503` on DB or Redis unavailability. |
+| Bounded outbound webhook response & gzip-bomb guard | **PASS** | `Accept-Encoding: identity` + `iter_raw()` + 64 KiB cap before decompression. |
+| SSRF pinned-IP + global IP (`100.64.0.0/10`) policy | **PASS** | Zero second DNS lookup, redirects/proxies disabled, strict host/port binding. |
 | AES-256-GCM secret encryption + v1 migration + key-ring checks | **PASS** | `cryptography` AES-256-GCM `v2`, AAD org binding, full strength checks on active + previous keys. |
 | Web security headers (`nosniff`, `DENY`, `no-referrer`) | **PASS** | Applied in `app/main.py` middleware and verified via integration test. |
-| Deterministic EN/FA agent & safety gates | **PASS** | Phase 4.1.2 + Phase 7 eval suites (100% injection & unsupported blocking in mandatory cases). |
-| Observability (`/health`, `/ready`, `/metrics`) | **PASS** | Bounded-cardinality `MetricsRegistry` (no tenant/customer labels). |
-| Live LLM semantic quality evaluation | **BLOCKED** | No live paid LLM/Ollama credentials in CI; deterministic evals verified. |
-| Multi-replica shared SSE transport | **PARTIAL** | `EventBus` protocol ready; `InMemoryEventBus` is explicitly single-worker/process-local. |
-| Full PostgreSQL `pg_dump` / `pg_restore` drill | **BLOCKED** | SQLite drill verified in CI; PG dump/restore runbook provided, live PG restore pending staging. |
-| Live Docker Compose runtime stack verification | **BLOCKED** | Static `docker compose config -q` verified in CI; no local Docker daemon. |
+| Deterministic EN/FA agent & safety gates | **PASS** | Phase 4.1.2 + Phase 7.2.3 execution-vs-quality separation (9 EN/FA cases, exit codes `0`–`5`). |
+| Observability (`/health`, `/ready`, `/metrics`) | **PASS** | Bounded-cardinality `MetricsRegistry`; `/ready` returns `503` on dependency loss. |
+| Redis AOF persistence & readiness probe in Compose | **PASS** (static) | Phase 7.3 updated `docker-compose.yml` (`--appendonly yes`, `/api/v1/ready`, `EVENT_BUS_BACKEND`); live container boot still `BLOCKED`. |
+| Live Ollama / cloud LLM semantic quality evaluation | **BLOCKED** | No live LLM provider/credentials available locally or in CI. |
+| Live Docker Compose multi-service runtime stack | **BLOCKED** | Static `docker compose config -q` passes in CI; no local Docker daemon. |
+| Staging/production full DR drill (object storage, KMS, TLS, PITR) | **BLOCKED** | No staging/production environment provisioned. |
+
+## External Pre-Cutover Checklist (Must Execute Before Production)
+1. Provision staging/production PostgreSQL 16 (+ `pgvector`, WAL archiving / PITR) and run `docs/OPERATIONS/webhook-worker-roles.sql`.
+2. Provision Redis 7 with AOF persistence, TLS, authentication, and `EVENT_BUS_BACKEND=redis`.
+3. Store `SECRET_KEY`, `WEBHOOK_ENCRYPTION_KEY`, and `WEBHOOK_ENCRYPTION_PREVIOUS_KEYS` in a dedicated KMS / secret manager (never `.env` in Git).
+4. Configure versioned, encrypted backup of `DOCUMENT_STORAGE_PATH` object storage and rehearse full restore including KMS keys.
+5. Configure TLS termination, rate limiting at ingress/WAF, log shipping, and alert rules for `/api/v1/ready` `503`, webhook terminal failures, and `retention_expired` events.
+6. Run `python -m app.modules.agent.live_eval --provider <ollama|openai> --model <registered_model>` against the real target model and complete human review on normal-query cases.
+7. Boot the full `docker-compose.yml` stack on a Docker-enabled staging host and verify build reproducibility, restart recovery, and least-privilege worker startup.

@@ -26,12 +26,18 @@ def build_engine(settings: Settings) -> Engine:
             raw_path = url.removeprefix("sqlite:///")
             Path(raw_path).parent.mkdir(parents=True, exist_ok=True)
 
-    return create_engine(
-        url,
-        echo=settings.database_echo,
-        pool_pre_ping=True,
-        connect_args=connect_args,
-    )
+    engine_kwargs: dict[str, object] = {
+        "echo": settings.database_echo,
+        "pool_pre_ping": True,
+        "connect_args": connect_args,
+    }
+    if not url.startswith("sqlite"):
+        engine_kwargs["pool_size"] = settings.database_pool_size
+        engine_kwargs["max_overflow"] = settings.database_max_overflow
+        engine_kwargs["pool_timeout"] = settings.database_pool_timeout_seconds
+        engine_kwargs["pool_recycle"] = settings.database_pool_recycle_seconds
+
+    return create_engine(url, **engine_kwargs)
 
 
 def build_session_factory(engine: Engine) -> sessionmaker[Session]:
