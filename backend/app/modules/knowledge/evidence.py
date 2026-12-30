@@ -5,11 +5,21 @@ from dataclasses import dataclass
 
 # Conservative numeric-unit patterns for obvious attribute conflicts across sources.
 _NUMERIC_CLAIM_RE = re.compile(
-    r"\b(?P<attr>refund|return|warranty|trial|retention|timeout|sla|cancellation|grace|window)\b"
+    r"\b(?P<attr>refunds?|returns?|warrant(?:y|ies)|trials?|retention|timeouts?|sla|"
+    r"cancellations?|grace|windows?)\b"
     r"[^.\n]{0,40}?"
     r"(?P<value>\d+)\s*(?P<unit>day|days|hour|hours|month|months|year|years|minute|minutes|%)",
     re.IGNORECASE,
 )
+
+
+def _normalize_attr(attr: str) -> str:
+    low = attr.lower()
+    if low == "warranties":
+        return "warranty"
+    if low.endswith("s") and low != "sla":
+        return low[:-1]
+    return low
 
 
 @dataclass(frozen=True)
@@ -62,7 +72,7 @@ def detect_conflicts(snippets: list[EvidenceSnippet]) -> tuple[ConflictDiagnosti
     claims: dict[tuple[str, str], dict[str, set[str]]] = {}
     for s in snippets:
         for match in _NUMERIC_CLAIM_RE.finditer(s.content):
-            attr = match.group("attr").lower()
+            attr = _normalize_attr(match.group("attr"))
             value = match.group("value")
             unit = _normalize_unit(match.group("unit"))
             key = (attr, unit)
