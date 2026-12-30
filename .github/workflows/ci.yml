@@ -208,6 +208,15 @@ jobs:
           python ../scripts/generate_rls_catalog.py \
             --database-url "postgresql+psycopg://support:support@localhost:5432/support_platform_test" \
             --verify /tmp/expected_rls_catalog_pg16.json
+          # Check committed manifest: hard-fail on drift once synced to PostgreSQL-native format.
+          COMMITTED_GEN=$(python -c "import json; print(json.load(open('../docs/OPERATIONS/expected_rls_catalog.json')).get('generated_from', ''))")
+          if [ "$COMMITTED_GEN" = "postgresql_system_catalogs" ]; then
+            python ../scripts/generate_rls_catalog.py \
+              --database-url "postgresql+psycopg://support:support@localhost:5432/support_platform_test" \
+              --verify ../docs/OPERATIONS/expected_rls_catalog.json
+          else
+            echo "::warning title=Committed Manifest Sync Required::docs/OPERATIONS/expected_rls_catalog.json is still legacy format (generated_from=${COMMITTED_GEN:-missing}); download artifact 'expected-rls-catalog-pg16' and commit it to enable hard drift enforcement."
+          fi
           psql -d postgres -v ON_ERROR_STOP=1 -c "DROP DATABASE support_platform_catalog_ref;"
 
       - name: Upload PostgreSQL-native catalog artifact
@@ -359,7 +368,18 @@ jobs:
           run_tamper_case "idx_col_order" "DROP INDEX public.ix_tickets_org_status_priority; CREATE INDEX ix_tickets_org_status_priority ON public.tickets (status, organization_id, priority);"
           run_tamper_case "idx_predicate" "DROP INDEX public.ix_tickets_org_status_priority; CREATE INDEX ix_tickets_org_status_priority ON public.tickets (organization_id, status, priority) WHERE status <> 'closed';"
 
-          echo "VERIFIED: Positive drill + 5 safety checks + 14 RLS policy + 10 schema adversarial tampering drills ALL PASSED."
+          # C. 9 Bidirectional (unexpected / drift) tampering cases
+          run_tamper_case "extra_col" "ALTER TABLE public.organizations ADD COLUMN unexpected_extra_col text;"
+          run_tamper_case "pk_rename" "ALTER TABLE public.ticket_counters RENAME CONSTRAINT ticket_counters_pkey TO pk_ticket_counters_renamed;"
+          run_tamper_case "fk_ref_schema" "CREATE SCHEMA alt_schema; CREATE TABLE alt_schema.organizations (id varchar(36) PRIMARY KEY); ALTER TABLE public.tickets DROP CONSTRAINT tickets_organization_id_fkey, ADD CONSTRAINT tickets_organization_id_fkey FOREIGN KEY (organization_id) REFERENCES alt_schema.organizations(id) ON DELETE CASCADE;"
+          run_tamper_case "extra_fk" "ALTER TABLE public.organizations ADD CONSTRAINT fk_extra_self FOREIGN KEY (id) REFERENCES public.organizations(id) ON DELETE NO ACTION;"
+          run_tamper_case "extra_uq" "ALTER TABLE public.organizations ADD CONSTRAINT uq_extra_name UNIQUE (name);"
+          run_tamper_case "uq_col_order" "ALTER TABLE public.tickets DROP CONSTRAINT uq_tickets_org_number, ADD CONSTRAINT uq_tickets_org_number UNIQUE (ticket_number, organization_id);"
+          run_tamper_case "extra_idx" "CREATE INDEX ix_extra_unexpected ON public.organizations (created_at);"
+          run_tamper_case "idx_include" "DROP INDEX public.ix_tickets_org_status_priority; CREATE INDEX ix_tickets_org_status_priority ON public.tickets (organization_id, status, priority) INCLUDE (subject);"
+          run_tamper_case "extra_rls_table" "CREATE TABLE public.unexpected_rls_tbl (id text PRIMARY KEY); ALTER TABLE public.unexpected_rls_tbl ENABLE ROW LEVEL SECURITY;"
+
+          echo "VERIFIED: Positive drill + 5 safety checks + 14 RLS policy + 10 schema + 9 bidirectional tampering drills (38 negative checks) ALL PASSED."
 
   frontend:
     name: Frontend (Typecheck & Build)
