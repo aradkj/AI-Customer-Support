@@ -14,9 +14,23 @@ Covers PostgreSQL 16 (+ `pgvector`), uploaded document storage (`DOCUMENT_STORAG
 - **RTO:** <= 60 minutes for full service restoration.
 - **Retention:** 30 days daily snapshots, 12 months monthly snapshots (encrypted at rest, separate account/region).
 
-## Canonical RLS & Schema Catalog
-Expected extensions, tenant-owned tables (25 tables from migrations `0002`–`0008`), primary keys, required columns, required indexes, and **exact migration-derived RLS policy definitions** (policy name, permissive mode, command, roles, normalized `USING` and `WITH CHECK` expressions) live in a single canonical manifest generated reproducibly by `scripts/generate_rls_catalog.py`:
-- [expected_rls_catalog.json](file:///c:/AI/AI-Customer-Support/docs/OPERATIONS/expected_rls_catalog.json)
+## Canonical PostgreSQL-Native RLS & Schema Catalog
+Canonical catalog manifests are extracted **exclusively from real migrated PostgreSQL system catalogs** (`pg_extension`, `pg_class`, `pg_namespace`, `pg_attribute`, `pg_type`, `pg_constraint`, `pg_index`, `pg_indexes`, `pg_policies`) using [generate_rls_catalog.py](file:///c:/AI/AI-Customer-Support/scripts/generate_rls_catalog.py):
+
+```bash
+# Regenerate after any Alembic migration change (requires real PostgreSQL 16 + pgvector):
+python scripts/generate_rls_catalog.py \
+  --database-url "$DATABASE_URL" \
+  --output docs/OPERATIONS/expected_rls_catalog.json
+
+# Verify a live PostgreSQL database matches the manifest (exits non-zero with unified diff):
+python scripts/generate_rls_catalog.py \
+  --database-url "$DATABASE_URL" \
+  --verify docs/OPERATIONS/expected_rls_catalog.json
+```
+
+> [!NOTE]
+> CI run [`52756635232`](https://github.com/aradkj/AI-Customer-Support/actions/runs/52756635232) extracts `/tmp/expected_rls_catalog_pg16.json` from a clean migrated `support_platform_catalog_ref` database, verifies it identically against the independently migrated `support_platform_test` database, and uploads it as artifact `expected-rls-catalog-pg16`. To update the committed [expected_rls_catalog.json](file:///c:/AI/AI-Customer-Support/docs/OPERATIONS/expected_rls_catalog.json) on a host with PostgreSQL 16 or `gh` CLI, download that artifact and review the diff before committing.
 
 ## Automated Drill (`scripts/verify_pg_backup_restore.ps1`)
 Uses standard libpq environment variables (`PGHOST`, `PGPORT`, `PGUSER`, `PGDATABASE`, `PGPASSWORD`/`PGPASSFILE`) — never passes passwords on the command line or logs them.
@@ -24,27 +38,30 @@ Uses standard libpq environment variables (`PGHOST`, `PGPORT`, `PGUSER`, `PGDATA
 ```powershell
 pwsh -NoProfile -File ./scripts/verify_pg_backup_restore.ps1 `
   -VerifyDbName support_platform_restore_verify_drill `
+  -CatalogManifest ./docs/OPERATIONS/expected_rls_catalog.json `
   -BackupDir ./backups `
   -StrictRowCounts
 ```
 
 ### What the Drill Verifies
 1. Captures source `alembic_version` before `pg_dump` and verifies zero drift after `pg_dump`.
-2. Captures representative row counts across 8 tables (`organizations`, `organization_memberships`, `tickets`, `conversations`, `documents`, `integration_instances`, `webhook_deliveries`, `audit_events`). Exact equality (`-StrictRowCounts`) requires quiet source writes.
+2. Captures representative row counts across 8 tables. Exact equality (`-StrictRowCounts`) requires quiet source writes.
 3. Creates a custom-format archive (`pg_dump --format=custom --no-owner --no-privileges`) and validates TOC via `pg_restore --list`.
-4. Refuses invalid `VerifyDbName`, source/target DB collision, or pre-existing verification DBs.
-5. Restores into an isolated verification DB and asserts against `expected_rls_catalog.json`:
-   - exact `alembic_version` equality;
+4. Rejects non-PostgreSQL manifests (`generated_from != "postgresql_system_catalogs"`), invalid `VerifyDbName`, source/target DB collision, or pre-existing verification DBs.
+5. Restores into an isolated verification DB and asserts:
+   - PostgreSQL major version match and exact `alembic_version` equality;
    - required extensions (`vector`);
-   - all 25 tenant-owned tables exist with `relrowsecurity = true` and `relforcerowsecurity = true`;
-   - required columns, primary key columns, and required indexes exist on every tenant-owned table;
-   - **exact policy count** (rejects missing AND extra/unexpected policies);
-   - exact `policyname`, `permissive`, `cmd`, and `roles`;
-   - normalized `USING` and `WITH CHECK` expressions match migration-derived definitions (rejects `USING (true)`, `USING ((true))`, `USING (true OR ...)`, `WITH CHECK (true OR ...)`, altered tenant predicates, missing `WITH CHECK`, wrong role/command, restrictive swaps);
+   - all 25 RLS-enabled tables exist with `relrowsecurity = true` and `relforcerowsecurity = true`;
+   - complete column inventory (`name`, `format_type()` PostgreSQL data type & modifier, `not_null`);
+   - primary keys (exact ordered columns);
+   - foreign keys (`columns`, `ref_schema`, `ref_table`, `ref_columns`, `ON DELETE`, `ON UPDATE`);
+   - unique constraints (`name`, ordered columns);
+   - indexes (`name`, `is_unique`, `is_primary`, `predicate`, exact whitespace-normalized `indexdef`);
+   - complete RLS policy inventory (`policy_count`, `policyname`, `permissive`, `cmd`, `roles`, exact whitespace-normalized `qual` and `with_check` — **never strips parentheses!**);
    - representative row-count comparison.
 6. Drops **only** the verification DB created by this invocation in `finally`; reports cleanup failures visibly; retains the backup archive.
 
-## Verification Status (Phase 7.2.4)
-- **PostgreSQL 16 `pg_dump` / `pg_restore` + `pwsh` drill:** **PASS** — executed directly in GitHub Actions CI run [`52547702488`](https://github.com/aradkj/AI-Customer-Support/actions/runs/52547702488) (positive drill with `-StrictRowCounts` + 5 safety negative checks + 10 real tampering drills: `USING (true)`, `USING (true OR ...)`, `WITH CHECK (true OR ...)`, extra policy, wrong role, wrong command, altered predicate, missing policy, missing index, missing column).
+## Verification Status (Phase 7.2.5)
+- **PostgreSQL 16 `pg_dump` / `pg_restore` + `pwsh` drill:** **PASS** — executed directly in GitHub Actions CI run [`52756635232`](https://github.com/aradkj/AI-Customer-Support/actions/runs/52756635232) (positive drill + 5 safety checks + **14 RLS policy tampering drills** + **10 schema tampering drills**).
 - **SQLite logical backup/restore + `PRAGMA integrity_check` drill:** **PASS** (`test_phase7_sqlite_backup_and_restore_drill`).
 - **Staging/Production full DR drill (incl. object storage & KMS secret restore):** **BLOCKED** (no staging/production environment provisioned).
