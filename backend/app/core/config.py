@@ -206,8 +206,9 @@ class Settings(BaseSettings):
             )
         try:
             parsed = make_url(cleaned)
-        except Exception as exc:
-            raise ValueError("DATABASE_URL is malformed and cannot be parsed safely.") from exc
+        except Exception:
+            # Suppress parser exception chain so raw credentials never leak in tracebacks.
+            raise ValueError("DATABASE_URL is malformed and cannot be parsed safely.") from None
         if parsed.drivername not in _ALLOWED_PROD_DB_DRIVERS:
             raise ValueError(
                 "DATABASE_URL must use an explicitly supported PostgreSQL scheme "

@@ -94,6 +94,30 @@ def test_production_database_url_strict_allowlist_and_secret_redaction(bad_url: 
 
 
 @pytest.mark.unit
+def test_malformed_database_url_suppresses_chained_exception_and_redacts_traceback() -> None:
+    import traceback
+
+    fake_user = "FakeLeakedUser99"
+    fake_pass = "FakeLeakedPass!98765"
+    fake_host = "secret-db.internal.invalid"
+    kwargs = _valid_prod_kwargs()
+    # Invalid port triggers SQLAlchemy make_url() ArgumentError/ValueError containing raw URL.
+    kwargs["database_url"] = (
+        f"postgresql+psycopg://{fake_user}:{fake_pass}@{fake_host}:notaport/support"
+    )
+    with pytest.raises(ValueError) as exc_info:
+        Settings(**kwargs).validate_production_safety()  # type: ignore[arg-type]
+
+    exc = exc_info.value
+    assert exc.__cause__ is None
+    assert exc.__suppress_context__ is True
+    rendered = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))
+    for secret in (fake_user, fake_pass, fake_host):
+        assert secret not in str(exc)
+        assert secret not in rendered
+
+
+@pytest.mark.unit
 def test_create_app_enforces_production_validation_before_engine_creation() -> None:
     kwargs = _valid_prod_kwargs()
     kwargs["database_url"] = "mysql://user:TopSecretPass@db.internal:3306/support"
