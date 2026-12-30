@@ -208,15 +208,10 @@ jobs:
           python ../scripts/generate_rls_catalog.py \
             --database-url "postgresql+psycopg://support:support@localhost:5432/support_platform_test" \
             --verify /tmp/expected_rls_catalog_pg16.json
-          # Check committed manifest: hard-fail on drift once synced to PostgreSQL-native format.
-          COMMITTED_GEN=$(python -c "import json; print(json.load(open('../docs/OPERATIONS/expected_rls_catalog.json')).get('generated_from', ''))")
-          if [ "$COMMITTED_GEN" = "postgresql_system_catalogs" ]; then
-            python ../scripts/generate_rls_catalog.py \
-              --database-url "postgresql+psycopg://support:support@localhost:5432/support_platform_test" \
-              --verify ../docs/OPERATIONS/expected_rls_catalog.json
-          else
-            echo "::warning title=Committed Manifest Sync Required::docs/OPERATIONS/expected_rls_catalog.json is still legacy format (generated_from=${COMMITTED_GEN:-missing}); download artifact 'expected-rls-catalog-pg16' and commit it to enable hard drift enforcement."
-          fi
+          # Unconditional hard verification against the COMMITTED PostgreSQL-native manifest!
+          python ../scripts/generate_rls_catalog.py \
+            --database-url "postgresql+psycopg://support:support@localhost:5432/support_platform_test" \
+            --verify ../docs/OPERATIONS/expected_rls_catalog.json
           psql -d postgres -v ON_ERROR_STOP=1 -c "DROP DATABASE support_platform_catalog_ref;"
 
       - name: Upload PostgreSQL-native catalog artifact
@@ -251,11 +246,11 @@ jobs:
           pg_restore --version
           mkdir -p /tmp/pg_backup_ci
 
-          # 1. Positive end-to-end drill with strict row counts & PG-native exact RLS/schema verification
+          # 1. Positive end-to-end drill with strict row counts & COMMITTED PG-native manifest
           set +e
           pwsh -NoProfile -File ../scripts/verify_pg_backup_restore.ps1 \
             -VerifyDbName support_platform_restore_verify_ci \
-            -CatalogManifest /tmp/expected_rls_catalog_pg16.json \
+            -CatalogManifest ../docs/OPERATIONS/expected_rls_catalog.json \
             -BackupDir /tmp/pg_backup_ci \
             -StrictRowCounts > /tmp/pg_backup_ci/positive.log 2>&1
           drill_rc=$?

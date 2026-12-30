@@ -1,16 +1,4532 @@
 {
-  "schema_version": "phase7.2.4-v1",
-  "derived_from_migrations": [
-    "0002_phase1_core_tenant_auth",
-    "0003_phase2_documents_knowledge_rag",
-    "0004_phase3_providers_routing_usage",
-    "0005_phase4_conversations_agent",
-    "0006_phase5_ticketing_handoff",
-    "0007_phase5_1_ticket_counters",
-    "0008_phase6_integrations_events"
-  ],
+  "alembic_revision": "0012_phase6_2_2_fair_scheduler",
+  "generated_from": "postgresql_system_catalogs",
+  "pg_major_version": 16,
   "required_extensions": [
-    "vector"
+    {
+      "extname": "vector",
+      "extversion": "1.0.0"
+    }
+  ],
+  "row_count_tables": [
+    "organizations",
+    "organization_memberships",
+    "tickets",
+    "conversations",
+    "documents",
+    "integration_instances",
+    "webhook_deliveries",
+    "audit_events"
+  ],
+  "schema_version": "phase7.2.5-pg16-v1",
+  "table_specs": [
+    {
+      "columns": [
+        {
+          "data_type": "character varying(36)",
+          "name": "id",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(36)",
+          "name": "organization_id",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(36)",
+          "name": "conversation_id",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(36)",
+          "name": "customer_message_id",
+          "not_null": false
+        },
+        {
+          "data_type": "character varying(36)",
+          "name": "assistant_message_id",
+          "not_null": false
+        },
+        {
+          "data_type": "character varying(120)",
+          "name": "request_id",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(40)",
+          "name": "outcome",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(16)",
+          "name": "language",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(64)",
+          "name": "intent",
+          "not_null": true
+        },
+        {
+          "data_type": "double precision",
+          "name": "intent_confidence",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(40)",
+          "name": "risk_decision",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(32)",
+          "name": "data_classification",
+          "not_null": false
+        },
+        {
+          "data_type": "character varying(40)",
+          "name": "evidence_outcome",
+          "not_null": true
+        },
+        {
+          "data_type": "boolean",
+          "name": "prompt_injection_detected",
+          "not_null": true
+        },
+        {
+          "data_type": "boolean",
+          "name": "handoff_recommended",
+          "not_null": true
+        },
+        {
+          "data_type": "text",
+          "name": "handoff_reason",
+          "not_null": false
+        },
+        {
+          "data_type": "text",
+          "name": "abstention_reason",
+          "not_null": false
+        },
+        {
+          "data_type": "character varying(64)",
+          "name": "provider_id",
+          "not_null": false
+        },
+        {
+          "data_type": "character varying(120)",
+          "name": "model_id",
+          "not_null": false
+        },
+        {
+          "data_type": "json",
+          "name": "citations_json",
+          "not_null": true
+        },
+        {
+          "data_type": "json",
+          "name": "diagnostics_json",
+          "not_null": true
+        },
+        {
+          "data_type": "double precision",
+          "name": "total_latency_ms",
+          "not_null": true
+        },
+        {
+          "data_type": "integer",
+          "name": "step_count",
+          "not_null": true
+        },
+        {
+          "data_type": "timestamp with time zone",
+          "name": "created_at",
+          "not_null": true
+        }
+      ],
+      "foreign_keys": [
+        {
+          "columns": [
+            "assistant_message_id"
+          ],
+          "name": "agent_executions_assistant_message_id_fkey",
+          "on_delete": "SET NULL",
+          "on_update": "NO ACTION",
+          "ref_columns": [
+            "id"
+          ],
+          "ref_schema": "public",
+          "ref_table": "conversation_messages"
+        },
+        {
+          "columns": [
+            "conversation_id"
+          ],
+          "name": "agent_executions_conversation_id_fkey",
+          "on_delete": "CASCADE",
+          "on_update": "NO ACTION",
+          "ref_columns": [
+            "id"
+          ],
+          "ref_schema": "public",
+          "ref_table": "conversations"
+        },
+        {
+          "columns": [
+            "customer_message_id"
+          ],
+          "name": "agent_executions_customer_message_id_fkey",
+          "on_delete": "SET NULL",
+          "on_update": "NO ACTION",
+          "ref_columns": [
+            "id"
+          ],
+          "ref_schema": "public",
+          "ref_table": "conversation_messages"
+        },
+        {
+          "columns": [
+            "organization_id"
+          ],
+          "name": "agent_executions_organization_id_fkey",
+          "on_delete": "CASCADE",
+          "on_update": "NO ACTION",
+          "ref_columns": [
+            "id"
+          ],
+          "ref_schema": "public",
+          "ref_table": "organizations"
+        }
+      ],
+      "indexes": [
+        {
+          "indexdef": "CREATE UNIQUE INDEX agent_executions_pkey ON public.agent_executions USING btree (id)",
+          "is_primary": true,
+          "is_unique": true,
+          "name": "agent_executions_pkey",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE INDEX ix_agent_exec_org_conv ON public.agent_executions USING btree (organization_id, conversation_id)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_agent_exec_org_conv",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE INDEX ix_agent_exec_org_outcome ON public.agent_executions USING btree (organization_id, outcome)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_agent_exec_org_outcome",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE INDEX ix_agent_executions_conversation_id ON public.agent_executions USING btree (conversation_id)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_agent_executions_conversation_id",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE INDEX ix_agent_executions_created_at ON public.agent_executions USING btree (created_at)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_agent_executions_created_at",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE INDEX ix_agent_executions_organization_id ON public.agent_executions USING btree (organization_id)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_agent_executions_organization_id",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE INDEX ix_agent_executions_outcome ON public.agent_executions USING btree (outcome)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_agent_executions_outcome",
+          "predicate": null
+        }
+      ],
+      "policies": [
+        {
+          "cmd": "ALL",
+          "permissive": "PERMISSIVE",
+          "policyname": "agent_executions_tenant_isolation",
+          "qual": "((current_setting('app.rls_bypass'::text, true) = 'true'::text) OR ((organization_id)::text = current_setting('app.current_org_id'::text, true)))",
+          "roles": [
+            "public"
+          ],
+          "using_required": true,
+          "with_check": "((current_setting('app.rls_bypass'::text, true) = 'true'::text) OR ((organization_id)::text = current_setting('app.current_org_id'::text, true)))",
+          "with_check_required": true
+        }
+      ],
+      "policy_count": 1,
+      "primary_key": {
+        "columns": [
+          "id"
+        ],
+        "name": "agent_executions_pkey"
+      },
+      "rls_enabled": true,
+      "rls_forced": true,
+      "schema": "public",
+      "table": "agent_executions",
+      "unique_constraints": []
+    },
+    {
+      "columns": [
+        {
+          "data_type": "character varying(36)",
+          "name": "id",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(36)",
+          "name": "organization_id",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(64)",
+          "name": "provider_id",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(120)",
+          "name": "model_id",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(32)",
+          "name": "capability",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(16)",
+          "name": "locality",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(120)",
+          "name": "request_id",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(36)",
+          "name": "routing_decision_id",
+          "not_null": true
+        },
+        {
+          "data_type": "integer",
+          "name": "input_tokens",
+          "not_null": false
+        },
+        {
+          "data_type": "integer",
+          "name": "output_tokens",
+          "not_null": false
+        },
+        {
+          "data_type": "integer",
+          "name": "total_tokens",
+          "not_null": false
+        },
+        {
+          "data_type": "integer",
+          "name": "embedding_input_count",
+          "not_null": false
+        },
+        {
+          "data_type": "double precision",
+          "name": "latency_ms",
+          "not_null": true
+        },
+        {
+          "data_type": "integer",
+          "name": "retry_count",
+          "not_null": true
+        },
+        {
+          "data_type": "integer",
+          "name": "fallback_count",
+          "not_null": true
+        },
+        {
+          "data_type": "boolean",
+          "name": "success",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(64)",
+          "name": "error_kind",
+          "not_null": false
+        },
+        {
+          "data_type": "double precision",
+          "name": "estimated_cost_usd",
+          "not_null": false
+        },
+        {
+          "data_type": "timestamp with time zone",
+          "name": "created_at",
+          "not_null": true
+        }
+      ],
+      "foreign_keys": [
+        {
+          "columns": [
+            "organization_id"
+          ],
+          "name": "ai_usage_events_organization_id_fkey",
+          "on_delete": "CASCADE",
+          "on_update": "NO ACTION",
+          "ref_columns": [
+            "id"
+          ],
+          "ref_schema": "public",
+          "ref_table": "organizations"
+        }
+      ],
+      "indexes": [
+        {
+          "indexdef": "CREATE UNIQUE INDEX ai_usage_events_pkey ON public.ai_usage_events USING btree (id)",
+          "is_primary": true,
+          "is_unique": true,
+          "name": "ai_usage_events_pkey",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE INDEX ix_ai_usage_events_capability ON public.ai_usage_events USING btree (capability)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_ai_usage_events_capability",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE INDEX ix_ai_usage_events_created_at ON public.ai_usage_events USING btree (created_at)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_ai_usage_events_created_at",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE INDEX ix_ai_usage_events_model_id ON public.ai_usage_events USING btree (model_id)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_ai_usage_events_model_id",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE INDEX ix_ai_usage_events_organization_id ON public.ai_usage_events USING btree (organization_id)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_ai_usage_events_organization_id",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE INDEX ix_ai_usage_events_provider_id ON public.ai_usage_events USING btree (provider_id)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_ai_usage_events_provider_id",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE INDEX ix_ai_usage_events_routing_decision_id ON public.ai_usage_events USING btree (routing_decision_id)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_ai_usage_events_routing_decision_id",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE INDEX ix_ai_usage_org_created ON public.ai_usage_events USING btree (organization_id, created_at)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_ai_usage_org_created",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE INDEX ix_ai_usage_org_provider_model ON public.ai_usage_events USING btree (organization_id, provider_id, model_id)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_ai_usage_org_provider_model",
+          "predicate": null
+        }
+      ],
+      "policies": [
+        {
+          "cmd": "ALL",
+          "permissive": "PERMISSIVE",
+          "policyname": "ai_usage_events_tenant_isolation",
+          "qual": "((current_setting('app.rls_bypass'::text, true) = 'true'::text) OR ((organization_id)::text = current_setting('app.current_org_id'::text, true)))",
+          "roles": [
+            "public"
+          ],
+          "using_required": true,
+          "with_check": "((current_setting('app.rls_bypass'::text, true) = 'true'::text) OR ((organization_id)::text = current_setting('app.current_org_id'::text, true)))",
+          "with_check_required": true
+        }
+      ],
+      "policy_count": 1,
+      "primary_key": {
+        "columns": [
+          "id"
+        ],
+        "name": "ai_usage_events_pkey"
+      },
+      "rls_enabled": true,
+      "rls_forced": true,
+      "schema": "public",
+      "table": "ai_usage_events",
+      "unique_constraints": []
+    },
+    {
+      "columns": [
+        {
+          "data_type": "character varying(36)",
+          "name": "id",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(36)",
+          "name": "organization_id",
+          "not_null": false
+        },
+        {
+          "data_type": "character varying(36)",
+          "name": "actor_user_id",
+          "not_null": false
+        },
+        {
+          "data_type": "character varying(320)",
+          "name": "actor_email",
+          "not_null": false
+        },
+        {
+          "data_type": "character varying(120)",
+          "name": "action",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(80)",
+          "name": "target_type",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(120)",
+          "name": "target_id",
+          "not_null": false
+        },
+        {
+          "data_type": "character varying(32)",
+          "name": "outcome",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(120)",
+          "name": "request_id",
+          "not_null": true
+        },
+        {
+          "data_type": "json",
+          "name": "metadata_json",
+          "not_null": true
+        },
+        {
+          "data_type": "timestamp with time zone",
+          "name": "created_at",
+          "not_null": true
+        }
+      ],
+      "foreign_keys": [],
+      "indexes": [
+        {
+          "indexdef": "CREATE UNIQUE INDEX audit_events_pkey ON public.audit_events USING btree (id)",
+          "is_primary": true,
+          "is_unique": true,
+          "name": "audit_events_pkey",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE INDEX ix_audit_events_action ON public.audit_events USING btree (action)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_audit_events_action",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE INDEX ix_audit_events_actor_user_id ON public.audit_events USING btree (actor_user_id)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_audit_events_actor_user_id",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE INDEX ix_audit_events_created_at ON public.audit_events USING btree (created_at)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_audit_events_created_at",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE INDEX ix_audit_events_org_action ON public.audit_events USING btree (organization_id, action)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_audit_events_org_action",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE INDEX ix_audit_events_org_created ON public.audit_events USING btree (organization_id, created_at)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_audit_events_org_created",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE INDEX ix_audit_events_organization_id ON public.audit_events USING btree (organization_id)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_audit_events_organization_id",
+          "predicate": null
+        }
+      ],
+      "policies": [
+        {
+          "cmd": "ALL",
+          "permissive": "PERMISSIVE",
+          "policyname": "audit_events_tenant_isolation",
+          "qual": "((current_setting('app.rls_bypass'::text, true) = 'true'::text) OR ((organization_id)::text = current_setting('app.current_org_id'::text, true)))",
+          "roles": [
+            "public"
+          ],
+          "using_required": true,
+          "with_check": "((current_setting('app.rls_bypass'::text, true) = 'true'::text) OR ((organization_id)::text = current_setting('app.current_org_id'::text, true)))",
+          "with_check_required": true
+        }
+      ],
+      "policy_count": 1,
+      "primary_key": {
+        "columns": [
+          "id"
+        ],
+        "name": "audit_events_pkey"
+      },
+      "rls_enabled": true,
+      "rls_forced": true,
+      "schema": "public",
+      "table": "audit_events",
+      "unique_constraints": []
+    },
+    {
+      "columns": [
+        {
+          "data_type": "character varying(36)",
+          "name": "id",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(36)",
+          "name": "organization_id",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(36)",
+          "name": "chunk_id",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(36)",
+          "name": "document_id",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(36)",
+          "name": "version_id",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(64)",
+          "name": "embedding_provider",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(120)",
+          "name": "embedding_model",
+          "not_null": true
+        },
+        {
+          "data_type": "integer",
+          "name": "embedding_dimensions",
+          "not_null": true
+        },
+        {
+          "data_type": "json",
+          "name": "embedding_json",
+          "not_null": true
+        },
+        {
+          "data_type": "timestamp with time zone",
+          "name": "created_at",
+          "not_null": true
+        },
+        {
+          "data_type": "vector",
+          "name": "embedding_vec",
+          "not_null": false
+        }
+      ],
+      "foreign_keys": [
+        {
+          "columns": [
+            "chunk_id"
+          ],
+          "name": "chunk_embeddings_chunk_id_fkey",
+          "on_delete": "CASCADE",
+          "on_update": "NO ACTION",
+          "ref_columns": [
+            "id"
+          ],
+          "ref_schema": "public",
+          "ref_table": "document_chunks"
+        },
+        {
+          "columns": [
+            "document_id"
+          ],
+          "name": "chunk_embeddings_document_id_fkey",
+          "on_delete": "CASCADE",
+          "on_update": "NO ACTION",
+          "ref_columns": [
+            "id"
+          ],
+          "ref_schema": "public",
+          "ref_table": "documents"
+        },
+        {
+          "columns": [
+            "organization_id"
+          ],
+          "name": "chunk_embeddings_organization_id_fkey",
+          "on_delete": "CASCADE",
+          "on_update": "NO ACTION",
+          "ref_columns": [
+            "id"
+          ],
+          "ref_schema": "public",
+          "ref_table": "organizations"
+        },
+        {
+          "columns": [
+            "version_id"
+          ],
+          "name": "chunk_embeddings_version_id_fkey",
+          "on_delete": "CASCADE",
+          "on_update": "NO ACTION",
+          "ref_columns": [
+            "id"
+          ],
+          "ref_schema": "public",
+          "ref_table": "document_versions"
+        }
+      ],
+      "indexes": [
+        {
+          "indexdef": "CREATE UNIQUE INDEX chunk_embeddings_pkey ON public.chunk_embeddings USING btree (id)",
+          "is_primary": true,
+          "is_unique": true,
+          "name": "chunk_embeddings_pkey",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE INDEX ix_chunk_embeddings_chunk_id ON public.chunk_embeddings USING btree (chunk_id)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_chunk_embeddings_chunk_id",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE INDEX ix_chunk_embeddings_document_id ON public.chunk_embeddings USING btree (document_id)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_chunk_embeddings_document_id",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE INDEX ix_chunk_embeddings_organization_id ON public.chunk_embeddings USING btree (organization_id)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_chunk_embeddings_organization_id",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE INDEX ix_chunk_embeddings_version_id ON public.chunk_embeddings USING btree (version_id)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_chunk_embeddings_version_id",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE INDEX ix_embeddings_org_model_dims ON public.chunk_embeddings USING btree (organization_id, embedding_provider, embedding_model, embedding_dimensions)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_embeddings_org_model_dims",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE UNIQUE INDEX uq_chunk_embedding_model ON public.chunk_embeddings USING btree (chunk_id, embedding_provider, embedding_model)",
+          "is_primary": false,
+          "is_unique": true,
+          "name": "uq_chunk_embedding_model",
+          "predicate": null
+        }
+      ],
+      "policies": [
+        {
+          "cmd": "ALL",
+          "permissive": "PERMISSIVE",
+          "policyname": "chunk_embeddings_tenant_isolation",
+          "qual": "((current_setting('app.rls_bypass'::text, true) = 'true'::text) OR ((organization_id)::text = current_setting('app.current_org_id'::text, true)))",
+          "roles": [
+            "public"
+          ],
+          "using_required": true,
+          "with_check": "((current_setting('app.rls_bypass'::text, true) = 'true'::text) OR ((organization_id)::text = current_setting('app.current_org_id'::text, true)))",
+          "with_check_required": true
+        }
+      ],
+      "policy_count": 1,
+      "primary_key": {
+        "columns": [
+          "id"
+        ],
+        "name": "chunk_embeddings_pkey"
+      },
+      "rls_enabled": true,
+      "rls_forced": true,
+      "schema": "public",
+      "table": "chunk_embeddings",
+      "unique_constraints": [
+        {
+          "columns": [
+            "chunk_id",
+            "embedding_provider",
+            "embedding_model"
+          ],
+          "name": "uq_chunk_embedding_model"
+        }
+      ]
+    },
+    {
+      "columns": [
+        {
+          "data_type": "character varying(36)",
+          "name": "id",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(36)",
+          "name": "organization_id",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(36)",
+          "name": "collection_id",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(36)",
+          "name": "document_id",
+          "not_null": true
+        },
+        {
+          "data_type": "timestamp with time zone",
+          "name": "created_at",
+          "not_null": true
+        }
+      ],
+      "foreign_keys": [
+        {
+          "columns": [
+            "collection_id"
+          ],
+          "name": "collection_documents_collection_id_fkey",
+          "on_delete": "CASCADE",
+          "on_update": "NO ACTION",
+          "ref_columns": [
+            "id"
+          ],
+          "ref_schema": "public",
+          "ref_table": "knowledge_collections"
+        },
+        {
+          "columns": [
+            "document_id"
+          ],
+          "name": "collection_documents_document_id_fkey",
+          "on_delete": "CASCADE",
+          "on_update": "NO ACTION",
+          "ref_columns": [
+            "id"
+          ],
+          "ref_schema": "public",
+          "ref_table": "documents"
+        },
+        {
+          "columns": [
+            "organization_id"
+          ],
+          "name": "collection_documents_organization_id_fkey",
+          "on_delete": "CASCADE",
+          "on_update": "NO ACTION",
+          "ref_columns": [
+            "id"
+          ],
+          "ref_schema": "public",
+          "ref_table": "organizations"
+        }
+      ],
+      "indexes": [
+        {
+          "indexdef": "CREATE UNIQUE INDEX collection_documents_pkey ON public.collection_documents USING btree (id)",
+          "is_primary": true,
+          "is_unique": true,
+          "name": "collection_documents_pkey",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE INDEX ix_collection_docs_org_collection ON public.collection_documents USING btree (organization_id, collection_id)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_collection_docs_org_collection",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE INDEX ix_collection_documents_collection_id ON public.collection_documents USING btree (collection_id)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_collection_documents_collection_id",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE INDEX ix_collection_documents_document_id ON public.collection_documents USING btree (document_id)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_collection_documents_document_id",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE INDEX ix_collection_documents_organization_id ON public.collection_documents USING btree (organization_id)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_collection_documents_organization_id",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE UNIQUE INDEX uq_collection_document ON public.collection_documents USING btree (collection_id, document_id)",
+          "is_primary": false,
+          "is_unique": true,
+          "name": "uq_collection_document",
+          "predicate": null
+        }
+      ],
+      "policies": [
+        {
+          "cmd": "ALL",
+          "permissive": "PERMISSIVE",
+          "policyname": "collection_documents_tenant_isolation",
+          "qual": "((current_setting('app.rls_bypass'::text, true) = 'true'::text) OR ((organization_id)::text = current_setting('app.current_org_id'::text, true)))",
+          "roles": [
+            "public"
+          ],
+          "using_required": true,
+          "with_check": "((current_setting('app.rls_bypass'::text, true) = 'true'::text) OR ((organization_id)::text = current_setting('app.current_org_id'::text, true)))",
+          "with_check_required": true
+        }
+      ],
+      "policy_count": 1,
+      "primary_key": {
+        "columns": [
+          "id"
+        ],
+        "name": "collection_documents_pkey"
+      },
+      "rls_enabled": true,
+      "rls_forced": true,
+      "schema": "public",
+      "table": "collection_documents",
+      "unique_constraints": [
+        {
+          "columns": [
+            "collection_id",
+            "document_id"
+          ],
+          "name": "uq_collection_document"
+        }
+      ]
+    },
+    {
+      "columns": [
+        {
+          "data_type": "character varying(36)",
+          "name": "id",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(36)",
+          "name": "organization_id",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(36)",
+          "name": "conversation_id",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(32)",
+          "name": "role",
+          "not_null": true
+        },
+        {
+          "data_type": "text",
+          "name": "content",
+          "not_null": true
+        },
+        {
+          "data_type": "boolean",
+          "name": "is_internal",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(16)",
+          "name": "language",
+          "not_null": false
+        },
+        {
+          "data_type": "json",
+          "name": "citations_json",
+          "not_null": true
+        },
+        {
+          "data_type": "timestamp with time zone",
+          "name": "created_at",
+          "not_null": true
+        }
+      ],
+      "foreign_keys": [
+        {
+          "columns": [
+            "conversation_id"
+          ],
+          "name": "conversation_messages_conversation_id_fkey",
+          "on_delete": "CASCADE",
+          "on_update": "NO ACTION",
+          "ref_columns": [
+            "id"
+          ],
+          "ref_schema": "public",
+          "ref_table": "conversations"
+        },
+        {
+          "columns": [
+            "organization_id"
+          ],
+          "name": "conversation_messages_organization_id_fkey",
+          "on_delete": "CASCADE",
+          "on_update": "NO ACTION",
+          "ref_columns": [
+            "id"
+          ],
+          "ref_schema": "public",
+          "ref_table": "organizations"
+        }
+      ],
+      "indexes": [
+        {
+          "indexdef": "CREATE UNIQUE INDEX conversation_messages_pkey ON public.conversation_messages USING btree (id)",
+          "is_primary": true,
+          "is_unique": true,
+          "name": "conversation_messages_pkey",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE INDEX ix_conv_messages_org_conv_created ON public.conversation_messages USING btree (organization_id, conversation_id, created_at)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_conv_messages_org_conv_created",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE INDEX ix_conversation_messages_conversation_id ON public.conversation_messages USING btree (conversation_id)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_conversation_messages_conversation_id",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE INDEX ix_conversation_messages_created_at ON public.conversation_messages USING btree (created_at)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_conversation_messages_created_at",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE INDEX ix_conversation_messages_organization_id ON public.conversation_messages USING btree (organization_id)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_conversation_messages_organization_id",
+          "predicate": null
+        }
+      ],
+      "policies": [
+        {
+          "cmd": "ALL",
+          "permissive": "PERMISSIVE",
+          "policyname": "conversation_messages_tenant_isolation",
+          "qual": "((current_setting('app.rls_bypass'::text, true) = 'true'::text) OR ((organization_id)::text = current_setting('app.current_org_id'::text, true)))",
+          "roles": [
+            "public"
+          ],
+          "using_required": true,
+          "with_check": "((current_setting('app.rls_bypass'::text, true) = 'true'::text) OR ((organization_id)::text = current_setting('app.current_org_id'::text, true)))",
+          "with_check_required": true
+        }
+      ],
+      "policy_count": 1,
+      "primary_key": {
+        "columns": [
+          "id"
+        ],
+        "name": "conversation_messages_pkey"
+      },
+      "rls_enabled": true,
+      "rls_forced": true,
+      "schema": "public",
+      "table": "conversation_messages",
+      "unique_constraints": []
+    },
+    {
+      "columns": [
+        {
+          "data_type": "character varying(36)",
+          "name": "id",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(36)",
+          "name": "organization_id",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(36)",
+          "name": "owner_user_id",
+          "not_null": false
+        },
+        {
+          "data_type": "character varying(36)",
+          "name": "collection_id",
+          "not_null": false
+        },
+        {
+          "data_type": "character varying(200)",
+          "name": "subject",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(16)",
+          "name": "language",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(32)",
+          "name": "status",
+          "not_null": true
+        },
+        {
+          "data_type": "boolean",
+          "name": "handoff_recommended",
+          "not_null": true
+        },
+        {
+          "data_type": "text",
+          "name": "handoff_reason",
+          "not_null": false
+        },
+        {
+          "data_type": "json",
+          "name": "metadata_json",
+          "not_null": true
+        },
+        {
+          "data_type": "timestamp with time zone",
+          "name": "created_at",
+          "not_null": true
+        },
+        {
+          "data_type": "timestamp with time zone",
+          "name": "updated_at",
+          "not_null": true
+        }
+      ],
+      "foreign_keys": [
+        {
+          "columns": [
+            "collection_id"
+          ],
+          "name": "conversations_collection_id_fkey",
+          "on_delete": "SET NULL",
+          "on_update": "NO ACTION",
+          "ref_columns": [
+            "id"
+          ],
+          "ref_schema": "public",
+          "ref_table": "knowledge_collections"
+        },
+        {
+          "columns": [
+            "organization_id"
+          ],
+          "name": "conversations_organization_id_fkey",
+          "on_delete": "CASCADE",
+          "on_update": "NO ACTION",
+          "ref_columns": [
+            "id"
+          ],
+          "ref_schema": "public",
+          "ref_table": "organizations"
+        },
+        {
+          "columns": [
+            "owner_user_id"
+          ],
+          "name": "conversations_owner_user_id_fkey",
+          "on_delete": "SET NULL",
+          "on_update": "NO ACTION",
+          "ref_columns": [
+            "id"
+          ],
+          "ref_schema": "public",
+          "ref_table": "users"
+        }
+      ],
+      "indexes": [
+        {
+          "indexdef": "CREATE UNIQUE INDEX conversations_pkey ON public.conversations USING btree (id)",
+          "is_primary": true,
+          "is_unique": true,
+          "name": "conversations_pkey",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE INDEX ix_conversations_org_owner ON public.conversations USING btree (organization_id, owner_user_id)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_conversations_org_owner",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE INDEX ix_conversations_organization_id ON public.conversations USING btree (organization_id)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_conversations_organization_id",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE INDEX ix_conversations_owner_user_id ON public.conversations USING btree (owner_user_id)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_conversations_owner_user_id",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE INDEX ix_conversations_status ON public.conversations USING btree (status)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_conversations_status",
+          "predicate": null
+        }
+      ],
+      "policies": [
+        {
+          "cmd": "ALL",
+          "permissive": "PERMISSIVE",
+          "policyname": "conversations_tenant_isolation",
+          "qual": "((current_setting('app.rls_bypass'::text, true) = 'true'::text) OR ((organization_id)::text = current_setting('app.current_org_id'::text, true)))",
+          "roles": [
+            "public"
+          ],
+          "using_required": true,
+          "with_check": "((current_setting('app.rls_bypass'::text, true) = 'true'::text) OR ((organization_id)::text = current_setting('app.current_org_id'::text, true)))",
+          "with_check_required": true
+        }
+      ],
+      "policy_count": 1,
+      "primary_key": {
+        "columns": [
+          "id"
+        ],
+        "name": "conversations_pkey"
+      },
+      "rls_enabled": true,
+      "rls_forced": true,
+      "schema": "public",
+      "table": "conversations",
+      "unique_constraints": []
+    },
+    {
+      "columns": [
+        {
+          "data_type": "character varying(36)",
+          "name": "id",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(36)",
+          "name": "organization_id",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(36)",
+          "name": "document_id",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(36)",
+          "name": "version_id",
+          "not_null": true
+        },
+        {
+          "data_type": "integer",
+          "name": "sequence",
+          "not_null": true
+        },
+        {
+          "data_type": "text",
+          "name": "content",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(64)",
+          "name": "content_checksum",
+          "not_null": true
+        },
+        {
+          "data_type": "json",
+          "name": "heading_path_json",
+          "not_null": true
+        },
+        {
+          "data_type": "integer",
+          "name": "page_number",
+          "not_null": false
+        },
+        {
+          "data_type": "integer",
+          "name": "char_count",
+          "not_null": true
+        },
+        {
+          "data_type": "integer",
+          "name": "token_estimate",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(64)",
+          "name": "strategy",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(32)",
+          "name": "strategy_version",
+          "not_null": true
+        },
+        {
+          "data_type": "json",
+          "name": "metadata_json",
+          "not_null": true
+        },
+        {
+          "data_type": "timestamp with time zone",
+          "name": "created_at",
+          "not_null": true
+        }
+      ],
+      "foreign_keys": [
+        {
+          "columns": [
+            "document_id"
+          ],
+          "name": "document_chunks_document_id_fkey",
+          "on_delete": "CASCADE",
+          "on_update": "NO ACTION",
+          "ref_columns": [
+            "id"
+          ],
+          "ref_schema": "public",
+          "ref_table": "documents"
+        },
+        {
+          "columns": [
+            "organization_id"
+          ],
+          "name": "document_chunks_organization_id_fkey",
+          "on_delete": "CASCADE",
+          "on_update": "NO ACTION",
+          "ref_columns": [
+            "id"
+          ],
+          "ref_schema": "public",
+          "ref_table": "organizations"
+        },
+        {
+          "columns": [
+            "version_id"
+          ],
+          "name": "document_chunks_version_id_fkey",
+          "on_delete": "CASCADE",
+          "on_update": "NO ACTION",
+          "ref_columns": [
+            "id"
+          ],
+          "ref_schema": "public",
+          "ref_table": "document_versions"
+        }
+      ],
+      "indexes": [
+        {
+          "indexdef": "CREATE UNIQUE INDEX document_chunks_pkey ON public.document_chunks USING btree (id)",
+          "is_primary": true,
+          "is_unique": true,
+          "name": "document_chunks_pkey",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE INDEX ix_chunks_org_version ON public.document_chunks USING btree (organization_id, version_id)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_chunks_org_version",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE INDEX ix_document_chunks_content_checksum ON public.document_chunks USING btree (content_checksum)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_document_chunks_content_checksum",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE INDEX ix_document_chunks_document_id ON public.document_chunks USING btree (document_id)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_document_chunks_document_id",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE INDEX ix_document_chunks_fts ON public.document_chunks USING gin (to_tsvector('simple'::regconfig, content))",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_document_chunks_fts",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE INDEX ix_document_chunks_organization_id ON public.document_chunks USING btree (organization_id)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_document_chunks_organization_id",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE INDEX ix_document_chunks_version_id ON public.document_chunks USING btree (version_id)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_document_chunks_version_id",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE UNIQUE INDEX uq_chunk_version_sequence ON public.document_chunks USING btree (version_id, sequence)",
+          "is_primary": false,
+          "is_unique": true,
+          "name": "uq_chunk_version_sequence",
+          "predicate": null
+        }
+      ],
+      "policies": [
+        {
+          "cmd": "ALL",
+          "permissive": "PERMISSIVE",
+          "policyname": "document_chunks_tenant_isolation",
+          "qual": "((current_setting('app.rls_bypass'::text, true) = 'true'::text) OR ((organization_id)::text = current_setting('app.current_org_id'::text, true)))",
+          "roles": [
+            "public"
+          ],
+          "using_required": true,
+          "with_check": "((current_setting('app.rls_bypass'::text, true) = 'true'::text) OR ((organization_id)::text = current_setting('app.current_org_id'::text, true)))",
+          "with_check_required": true
+        }
+      ],
+      "policy_count": 1,
+      "primary_key": {
+        "columns": [
+          "id"
+        ],
+        "name": "document_chunks_pkey"
+      },
+      "rls_enabled": true,
+      "rls_forced": true,
+      "schema": "public",
+      "table": "document_chunks",
+      "unique_constraints": [
+        {
+          "columns": [
+            "version_id",
+            "sequence"
+          ],
+          "name": "uq_chunk_version_sequence"
+        }
+      ]
+    },
+    {
+      "columns": [
+        {
+          "data_type": "character varying(36)",
+          "name": "id",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(36)",
+          "name": "organization_id",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(36)",
+          "name": "document_id",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(36)",
+          "name": "version_id",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(32)",
+          "name": "status",
+          "not_null": true
+        },
+        {
+          "data_type": "integer",
+          "name": "attempts",
+          "not_null": true
+        },
+        {
+          "data_type": "integer",
+          "name": "max_attempts",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(64)",
+          "name": "error_code",
+          "not_null": false
+        },
+        {
+          "data_type": "text",
+          "name": "error_message",
+          "not_null": false
+        },
+        {
+          "data_type": "timestamp with time zone",
+          "name": "started_at",
+          "not_null": false
+        },
+        {
+          "data_type": "timestamp with time zone",
+          "name": "completed_at",
+          "not_null": false
+        },
+        {
+          "data_type": "timestamp with time zone",
+          "name": "created_at",
+          "not_null": true
+        },
+        {
+          "data_type": "timestamp with time zone",
+          "name": "updated_at",
+          "not_null": true
+        }
+      ],
+      "foreign_keys": [
+        {
+          "columns": [
+            "document_id"
+          ],
+          "name": "document_processing_jobs_document_id_fkey",
+          "on_delete": "CASCADE",
+          "on_update": "NO ACTION",
+          "ref_columns": [
+            "id"
+          ],
+          "ref_schema": "public",
+          "ref_table": "documents"
+        },
+        {
+          "columns": [
+            "organization_id"
+          ],
+          "name": "document_processing_jobs_organization_id_fkey",
+          "on_delete": "CASCADE",
+          "on_update": "NO ACTION",
+          "ref_columns": [
+            "id"
+          ],
+          "ref_schema": "public",
+          "ref_table": "organizations"
+        },
+        {
+          "columns": [
+            "version_id"
+          ],
+          "name": "document_processing_jobs_version_id_fkey",
+          "on_delete": "CASCADE",
+          "on_update": "NO ACTION",
+          "ref_columns": [
+            "id"
+          ],
+          "ref_schema": "public",
+          "ref_table": "document_versions"
+        }
+      ],
+      "indexes": [
+        {
+          "indexdef": "CREATE UNIQUE INDEX document_processing_jobs_pkey ON public.document_processing_jobs USING btree (id)",
+          "is_primary": true,
+          "is_unique": true,
+          "name": "document_processing_jobs_pkey",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE INDEX ix_doc_jobs_org_status ON public.document_processing_jobs USING btree (organization_id, status)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_doc_jobs_org_status",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE INDEX ix_document_processing_jobs_document_id ON public.document_processing_jobs USING btree (document_id)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_document_processing_jobs_document_id",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE INDEX ix_document_processing_jobs_organization_id ON public.document_processing_jobs USING btree (organization_id)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_document_processing_jobs_organization_id",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE INDEX ix_document_processing_jobs_status ON public.document_processing_jobs USING btree (status)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_document_processing_jobs_status",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE INDEX ix_document_processing_jobs_version_id ON public.document_processing_jobs USING btree (version_id)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_document_processing_jobs_version_id",
+          "predicate": null
+        }
+      ],
+      "policies": [
+        {
+          "cmd": "ALL",
+          "permissive": "PERMISSIVE",
+          "policyname": "document_processing_jobs_tenant_isolation",
+          "qual": "((current_setting('app.rls_bypass'::text, true) = 'true'::text) OR ((organization_id)::text = current_setting('app.current_org_id'::text, true)))",
+          "roles": [
+            "public"
+          ],
+          "using_required": true,
+          "with_check": "((current_setting('app.rls_bypass'::text, true) = 'true'::text) OR ((organization_id)::text = current_setting('app.current_org_id'::text, true)))",
+          "with_check_required": true
+        }
+      ],
+      "policy_count": 1,
+      "primary_key": {
+        "columns": [
+          "id"
+        ],
+        "name": "document_processing_jobs_pkey"
+      },
+      "rls_enabled": true,
+      "rls_forced": true,
+      "schema": "public",
+      "table": "document_processing_jobs",
+      "unique_constraints": []
+    },
+    {
+      "columns": [
+        {
+          "data_type": "character varying(36)",
+          "name": "id",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(36)",
+          "name": "organization_id",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(36)",
+          "name": "document_id",
+          "not_null": true
+        },
+        {
+          "data_type": "integer",
+          "name": "version_number",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(64)",
+          "name": "content_checksum",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(255)",
+          "name": "storage_key",
+          "not_null": true
+        },
+        {
+          "data_type": "integer",
+          "name": "file_size_bytes",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(32)",
+          "name": "parsing_status",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(32)",
+          "name": "indexing_status",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(80)",
+          "name": "parser_name",
+          "not_null": false
+        },
+        {
+          "data_type": "character varying(32)",
+          "name": "parser_version",
+          "not_null": false
+        },
+        {
+          "data_type": "integer",
+          "name": "page_count",
+          "not_null": false
+        },
+        {
+          "data_type": "integer",
+          "name": "block_count",
+          "not_null": true
+        },
+        {
+          "data_type": "integer",
+          "name": "chunk_count",
+          "not_null": true
+        },
+        {
+          "data_type": "text",
+          "name": "error_message",
+          "not_null": false
+        },
+        {
+          "data_type": "json",
+          "name": "metadata_json",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(36)",
+          "name": "created_by_user_id",
+          "not_null": false
+        },
+        {
+          "data_type": "timestamp with time zone",
+          "name": "processed_at",
+          "not_null": false
+        },
+        {
+          "data_type": "timestamp with time zone",
+          "name": "created_at",
+          "not_null": true
+        }
+      ],
+      "foreign_keys": [
+        {
+          "columns": [
+            "created_by_user_id"
+          ],
+          "name": "document_versions_created_by_user_id_fkey",
+          "on_delete": "SET NULL",
+          "on_update": "NO ACTION",
+          "ref_columns": [
+            "id"
+          ],
+          "ref_schema": "public",
+          "ref_table": "users"
+        },
+        {
+          "columns": [
+            "document_id"
+          ],
+          "name": "document_versions_document_id_fkey",
+          "on_delete": "CASCADE",
+          "on_update": "NO ACTION",
+          "ref_columns": [
+            "id"
+          ],
+          "ref_schema": "public",
+          "ref_table": "documents"
+        },
+        {
+          "columns": [
+            "organization_id"
+          ],
+          "name": "document_versions_organization_id_fkey",
+          "on_delete": "CASCADE",
+          "on_update": "NO ACTION",
+          "ref_columns": [
+            "id"
+          ],
+          "ref_schema": "public",
+          "ref_table": "organizations"
+        }
+      ],
+      "indexes": [
+        {
+          "indexdef": "CREATE UNIQUE INDEX document_versions_pkey ON public.document_versions USING btree (id)",
+          "is_primary": true,
+          "is_unique": true,
+          "name": "document_versions_pkey",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE INDEX ix_doc_versions_org_doc ON public.document_versions USING btree (organization_id, document_id)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_doc_versions_org_doc",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE INDEX ix_document_versions_document_id ON public.document_versions USING btree (document_id)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_document_versions_document_id",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE INDEX ix_document_versions_organization_id ON public.document_versions USING btree (organization_id)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_document_versions_organization_id",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE UNIQUE INDEX uq_doc_version_number ON public.document_versions USING btree (document_id, version_number)",
+          "is_primary": false,
+          "is_unique": true,
+          "name": "uq_doc_version_number",
+          "predicate": null
+        }
+      ],
+      "policies": [
+        {
+          "cmd": "ALL",
+          "permissive": "PERMISSIVE",
+          "policyname": "document_versions_tenant_isolation",
+          "qual": "((current_setting('app.rls_bypass'::text, true) = 'true'::text) OR ((organization_id)::text = current_setting('app.current_org_id'::text, true)))",
+          "roles": [
+            "public"
+          ],
+          "using_required": true,
+          "with_check": "((current_setting('app.rls_bypass'::text, true) = 'true'::text) OR ((organization_id)::text = current_setting('app.current_org_id'::text, true)))",
+          "with_check_required": true
+        }
+      ],
+      "policy_count": 1,
+      "primary_key": {
+        "columns": [
+          "id"
+        ],
+        "name": "document_versions_pkey"
+      },
+      "rls_enabled": true,
+      "rls_forced": true,
+      "schema": "public",
+      "table": "document_versions",
+      "unique_constraints": [
+        {
+          "columns": [
+            "document_id",
+            "version_number"
+          ],
+          "name": "uq_doc_version_number"
+        }
+      ]
+    },
+    {
+      "columns": [
+        {
+          "data_type": "character varying(36)",
+          "name": "id",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(36)",
+          "name": "organization_id",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(255)",
+          "name": "original_filename",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(200)",
+          "name": "display_name",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(120)",
+          "name": "mime_type",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(16)",
+          "name": "file_extension",
+          "not_null": true
+        },
+        {
+          "data_type": "integer",
+          "name": "file_size_bytes",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(64)",
+          "name": "checksum",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(255)",
+          "name": "storage_key",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(32)",
+          "name": "status",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(36)",
+          "name": "current_version_id",
+          "not_null": false
+        },
+        {
+          "data_type": "integer",
+          "name": "current_version_number",
+          "not_null": true
+        },
+        {
+          "data_type": "text",
+          "name": "error_message",
+          "not_null": false
+        },
+        {
+          "data_type": "json",
+          "name": "metadata_json",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(36)",
+          "name": "created_by_user_id",
+          "not_null": false
+        },
+        {
+          "data_type": "timestamp with time zone",
+          "name": "archived_at",
+          "not_null": false
+        },
+        {
+          "data_type": "timestamp with time zone",
+          "name": "created_at",
+          "not_null": true
+        },
+        {
+          "data_type": "timestamp with time zone",
+          "name": "updated_at",
+          "not_null": true
+        }
+      ],
+      "foreign_keys": [
+        {
+          "columns": [
+            "created_by_user_id"
+          ],
+          "name": "documents_created_by_user_id_fkey",
+          "on_delete": "SET NULL",
+          "on_update": "NO ACTION",
+          "ref_columns": [
+            "id"
+          ],
+          "ref_schema": "public",
+          "ref_table": "users"
+        },
+        {
+          "columns": [
+            "organization_id"
+          ],
+          "name": "documents_organization_id_fkey",
+          "on_delete": "CASCADE",
+          "on_update": "NO ACTION",
+          "ref_columns": [
+            "id"
+          ],
+          "ref_schema": "public",
+          "ref_table": "organizations"
+        }
+      ],
+      "indexes": [
+        {
+          "indexdef": "CREATE UNIQUE INDEX documents_pkey ON public.documents USING btree (id)",
+          "is_primary": true,
+          "is_unique": true,
+          "name": "documents_pkey",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE INDEX ix_documents_checksum ON public.documents USING btree (checksum)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_documents_checksum",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE INDEX ix_documents_org_checksum ON public.documents USING btree (organization_id, checksum)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_documents_org_checksum",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE INDEX ix_documents_org_status ON public.documents USING btree (organization_id, status)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_documents_org_status",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE INDEX ix_documents_organization_id ON public.documents USING btree (organization_id)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_documents_organization_id",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE INDEX ix_documents_status ON public.documents USING btree (status)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_documents_status",
+          "predicate": null
+        }
+      ],
+      "policies": [
+        {
+          "cmd": "ALL",
+          "permissive": "PERMISSIVE",
+          "policyname": "documents_tenant_isolation",
+          "qual": "((current_setting('app.rls_bypass'::text, true) = 'true'::text) OR ((organization_id)::text = current_setting('app.current_org_id'::text, true)))",
+          "roles": [
+            "public"
+          ],
+          "using_required": true,
+          "with_check": "((current_setting('app.rls_bypass'::text, true) = 'true'::text) OR ((organization_id)::text = current_setting('app.current_org_id'::text, true)))",
+          "with_check_required": true
+        }
+      ],
+      "policy_count": 1,
+      "primary_key": {
+        "columns": [
+          "id"
+        ],
+        "name": "documents_pkey"
+      },
+      "rls_enabled": true,
+      "rls_forced": true,
+      "schema": "public",
+      "table": "documents",
+      "unique_constraints": []
+    },
+    {
+      "columns": [
+        {
+          "data_type": "character varying(36)",
+          "name": "id",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(36)",
+          "name": "organization_id",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(64)",
+          "name": "target_provider",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(120)",
+          "name": "target_model",
+          "not_null": true
+        },
+        {
+          "data_type": "integer",
+          "name": "target_dimensions",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(32)",
+          "name": "status",
+          "not_null": true
+        },
+        {
+          "data_type": "integer",
+          "name": "total_chunks",
+          "not_null": true
+        },
+        {
+          "data_type": "integer",
+          "name": "processed_chunks",
+          "not_null": true
+        },
+        {
+          "data_type": "integer",
+          "name": "failed_chunks",
+          "not_null": true
+        },
+        {
+          "data_type": "text",
+          "name": "error_message",
+          "not_null": false
+        },
+        {
+          "data_type": "character varying(36)",
+          "name": "requested_by_user_id",
+          "not_null": false
+        },
+        {
+          "data_type": "timestamp with time zone",
+          "name": "started_at",
+          "not_null": false
+        },
+        {
+          "data_type": "timestamp with time zone",
+          "name": "completed_at",
+          "not_null": false
+        },
+        {
+          "data_type": "timestamp with time zone",
+          "name": "created_at",
+          "not_null": true
+        },
+        {
+          "data_type": "timestamp with time zone",
+          "name": "updated_at",
+          "not_null": true
+        }
+      ],
+      "foreign_keys": [
+        {
+          "columns": [
+            "organization_id"
+          ],
+          "name": "embedding_reindex_jobs_organization_id_fkey",
+          "on_delete": "CASCADE",
+          "on_update": "NO ACTION",
+          "ref_columns": [
+            "id"
+          ],
+          "ref_schema": "public",
+          "ref_table": "organizations"
+        },
+        {
+          "columns": [
+            "requested_by_user_id"
+          ],
+          "name": "embedding_reindex_jobs_requested_by_user_id_fkey",
+          "on_delete": "SET NULL",
+          "on_update": "NO ACTION",
+          "ref_columns": [
+            "id"
+          ],
+          "ref_schema": "public",
+          "ref_table": "users"
+        }
+      ],
+      "indexes": [
+        {
+          "indexdef": "CREATE UNIQUE INDEX embedding_reindex_jobs_pkey ON public.embedding_reindex_jobs USING btree (id)",
+          "is_primary": true,
+          "is_unique": true,
+          "name": "embedding_reindex_jobs_pkey",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE INDEX ix_embedding_reindex_jobs_organization_id ON public.embedding_reindex_jobs USING btree (organization_id)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_embedding_reindex_jobs_organization_id",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE INDEX ix_embedding_reindex_jobs_status ON public.embedding_reindex_jobs USING btree (status)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_embedding_reindex_jobs_status",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE INDEX ix_reindex_org_status ON public.embedding_reindex_jobs USING btree (organization_id, status)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_reindex_org_status",
+          "predicate": null
+        }
+      ],
+      "policies": [
+        {
+          "cmd": "ALL",
+          "permissive": "PERMISSIVE",
+          "policyname": "embedding_reindex_jobs_tenant_isolation",
+          "qual": "((current_setting('app.rls_bypass'::text, true) = 'true'::text) OR ((organization_id)::text = current_setting('app.current_org_id'::text, true)))",
+          "roles": [
+            "public"
+          ],
+          "using_required": true,
+          "with_check": "((current_setting('app.rls_bypass'::text, true) = 'true'::text) OR ((organization_id)::text = current_setting('app.current_org_id'::text, true)))",
+          "with_check_required": true
+        }
+      ],
+      "policy_count": 1,
+      "primary_key": {
+        "columns": [
+          "id"
+        ],
+        "name": "embedding_reindex_jobs_pkey"
+      },
+      "rls_enabled": true,
+      "rls_forced": true,
+      "schema": "public",
+      "table": "embedding_reindex_jobs",
+      "unique_constraints": []
+    },
+    {
+      "columns": [
+        {
+          "data_type": "character varying(36)",
+          "name": "id",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(36)",
+          "name": "organization_id",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(48)",
+          "name": "provider_type",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(120)",
+          "name": "name",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(24)",
+          "name": "status",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(500)",
+          "name": "endpoint_url",
+          "not_null": false
+        },
+        {
+          "data_type": "character varying(16)",
+          "name": "secret_hint",
+          "not_null": false
+        },
+        {
+          "data_type": "character varying(128)",
+          "name": "signing_secret_digest",
+          "not_null": false
+        },
+        {
+          "data_type": "json",
+          "name": "subscribed_events_json",
+          "not_null": true
+        },
+        {
+          "data_type": "json",
+          "name": "config_json",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(24)",
+          "name": "last_health_state",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(300)",
+          "name": "last_error",
+          "not_null": false
+        },
+        {
+          "data_type": "timestamp with time zone",
+          "name": "last_checked_at",
+          "not_null": false
+        },
+        {
+          "data_type": "character varying(36)",
+          "name": "created_by_user_id",
+          "not_null": false
+        },
+        {
+          "data_type": "timestamp with time zone",
+          "name": "created_at",
+          "not_null": true
+        },
+        {
+          "data_type": "timestamp with time zone",
+          "name": "updated_at",
+          "not_null": true
+        },
+        {
+          "data_type": "text",
+          "name": "signing_secret_encrypted",
+          "not_null": false
+        }
+      ],
+      "foreign_keys": [
+        {
+          "columns": [
+            "created_by_user_id"
+          ],
+          "name": "integration_instances_created_by_user_id_fkey",
+          "on_delete": "SET NULL",
+          "on_update": "NO ACTION",
+          "ref_columns": [
+            "id"
+          ],
+          "ref_schema": "public",
+          "ref_table": "users"
+        },
+        {
+          "columns": [
+            "organization_id"
+          ],
+          "name": "integration_instances_organization_id_fkey",
+          "on_delete": "CASCADE",
+          "on_update": "NO ACTION",
+          "ref_columns": [
+            "id"
+          ],
+          "ref_schema": "public",
+          "ref_table": "organizations"
+        }
+      ],
+      "indexes": [
+        {
+          "indexdef": "CREATE UNIQUE INDEX integration_instances_pkey ON public.integration_instances USING btree (id)",
+          "is_primary": true,
+          "is_unique": true,
+          "name": "integration_instances_pkey",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE INDEX ix_integration_instances_organization_id ON public.integration_instances USING btree (organization_id)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_integration_instances_organization_id",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE INDEX ix_integrations_org_status ON public.integration_instances USING btree (organization_id, status)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_integrations_org_status",
+          "predicate": null
+        }
+      ],
+      "policies": [
+        {
+          "cmd": "ALL",
+          "permissive": "PERMISSIVE",
+          "policyname": "integration_instances_tenant_isolation",
+          "qual": "((current_setting('app.rls_bypass'::text, true) = 'true'::text) OR ((organization_id)::text = current_setting('app.current_org_id'::text, true)))",
+          "roles": [
+            "public"
+          ],
+          "using_required": true,
+          "with_check": "((current_setting('app.rls_bypass'::text, true) = 'true'::text) OR ((organization_id)::text = current_setting('app.current_org_id'::text, true)))",
+          "with_check_required": true
+        }
+      ],
+      "policy_count": 1,
+      "primary_key": {
+        "columns": [
+          "id"
+        ],
+        "name": "integration_instances_pkey"
+      },
+      "rls_enabled": true,
+      "rls_forced": true,
+      "schema": "public",
+      "table": "integration_instances",
+      "unique_constraints": []
+    },
+    {
+      "columns": [
+        {
+          "data_type": "character varying(36)",
+          "name": "id",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(36)",
+          "name": "organization_id",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(200)",
+          "name": "name",
+          "not_null": true
+        },
+        {
+          "data_type": "text",
+          "name": "description",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(32)",
+          "name": "status",
+          "not_null": true
+        },
+        {
+          "data_type": "json",
+          "name": "metadata_json",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(36)",
+          "name": "created_by_user_id",
+          "not_null": false
+        },
+        {
+          "data_type": "timestamp with time zone",
+          "name": "archived_at",
+          "not_null": false
+        },
+        {
+          "data_type": "timestamp with time zone",
+          "name": "created_at",
+          "not_null": true
+        },
+        {
+          "data_type": "timestamp with time zone",
+          "name": "updated_at",
+          "not_null": true
+        }
+      ],
+      "foreign_keys": [
+        {
+          "columns": [
+            "created_by_user_id"
+          ],
+          "name": "knowledge_collections_created_by_user_id_fkey",
+          "on_delete": "SET NULL",
+          "on_update": "NO ACTION",
+          "ref_columns": [
+            "id"
+          ],
+          "ref_schema": "public",
+          "ref_table": "users"
+        },
+        {
+          "columns": [
+            "organization_id"
+          ],
+          "name": "knowledge_collections_organization_id_fkey",
+          "on_delete": "CASCADE",
+          "on_update": "NO ACTION",
+          "ref_columns": [
+            "id"
+          ],
+          "ref_schema": "public",
+          "ref_table": "organizations"
+        }
+      ],
+      "indexes": [
+        {
+          "indexdef": "CREATE INDEX ix_knowledge_collections_organization_id ON public.knowledge_collections USING btree (organization_id)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_knowledge_collections_organization_id",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE INDEX ix_knowledge_collections_status ON public.knowledge_collections USING btree (status)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_knowledge_collections_status",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE UNIQUE INDEX knowledge_collections_pkey ON public.knowledge_collections USING btree (id)",
+          "is_primary": true,
+          "is_unique": true,
+          "name": "knowledge_collections_pkey",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE UNIQUE INDEX uq_collection_org_name ON public.knowledge_collections USING btree (organization_id, name)",
+          "is_primary": false,
+          "is_unique": true,
+          "name": "uq_collection_org_name",
+          "predicate": null
+        }
+      ],
+      "policies": [
+        {
+          "cmd": "ALL",
+          "permissive": "PERMISSIVE",
+          "policyname": "knowledge_collections_tenant_isolation",
+          "qual": "((current_setting('app.rls_bypass'::text, true) = 'true'::text) OR ((organization_id)::text = current_setting('app.current_org_id'::text, true)))",
+          "roles": [
+            "public"
+          ],
+          "using_required": true,
+          "with_check": "((current_setting('app.rls_bypass'::text, true) = 'true'::text) OR ((organization_id)::text = current_setting('app.current_org_id'::text, true)))",
+          "with_check_required": true
+        }
+      ],
+      "policy_count": 1,
+      "primary_key": {
+        "columns": [
+          "id"
+        ],
+        "name": "knowledge_collections_pkey"
+      },
+      "rls_enabled": true,
+      "rls_forced": true,
+      "schema": "public",
+      "table": "knowledge_collections",
+      "unique_constraints": [
+        {
+          "columns": [
+            "organization_id",
+            "name"
+          ],
+          "name": "uq_collection_org_name"
+        }
+      ]
+    },
+    {
+      "columns": [
+        {
+          "data_type": "character varying(36)",
+          "name": "id",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(36)",
+          "name": "organization_id",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(64)",
+          "name": "preferred_chat_provider",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(120)",
+          "name": "preferred_chat_model",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(64)",
+          "name": "preferred_embedding_provider",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(120)",
+          "name": "preferred_embedding_model",
+          "not_null": true
+        },
+        {
+          "data_type": "integer",
+          "name": "preferred_embedding_dimensions",
+          "not_null": true
+        },
+        {
+          "data_type": "json",
+          "name": "allowed_providers_json",
+          "not_null": true
+        },
+        {
+          "data_type": "json",
+          "name": "allowed_models_json",
+          "not_null": true
+        },
+        {
+          "data_type": "boolean",
+          "name": "prefer_local",
+          "not_null": true
+        },
+        {
+          "data_type": "boolean",
+          "name": "fallback_enabled",
+          "not_null": true
+        },
+        {
+          "data_type": "integer",
+          "name": "max_latency_ms",
+          "not_null": false
+        },
+        {
+          "data_type": "integer",
+          "name": "daily_token_limit",
+          "not_null": false
+        },
+        {
+          "data_type": "character varying(36)",
+          "name": "updated_by_user_id",
+          "not_null": false
+        },
+        {
+          "data_type": "timestamp with time zone",
+          "name": "created_at",
+          "not_null": true
+        },
+        {
+          "data_type": "timestamp with time zone",
+          "name": "updated_at",
+          "not_null": true
+        }
+      ],
+      "foreign_keys": [
+        {
+          "columns": [
+            "organization_id"
+          ],
+          "name": "organization_ai_configs_organization_id_fkey",
+          "on_delete": "CASCADE",
+          "on_update": "NO ACTION",
+          "ref_columns": [
+            "id"
+          ],
+          "ref_schema": "public",
+          "ref_table": "organizations"
+        },
+        {
+          "columns": [
+            "updated_by_user_id"
+          ],
+          "name": "organization_ai_configs_updated_by_user_id_fkey",
+          "on_delete": "SET NULL",
+          "on_update": "NO ACTION",
+          "ref_columns": [
+            "id"
+          ],
+          "ref_schema": "public",
+          "ref_table": "users"
+        }
+      ],
+      "indexes": [
+        {
+          "indexdef": "CREATE UNIQUE INDEX ix_organization_ai_configs_organization_id ON public.organization_ai_configs USING btree (organization_id)",
+          "is_primary": false,
+          "is_unique": true,
+          "name": "ix_organization_ai_configs_organization_id",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE UNIQUE INDEX organization_ai_configs_pkey ON public.organization_ai_configs USING btree (id)",
+          "is_primary": true,
+          "is_unique": true,
+          "name": "organization_ai_configs_pkey",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE UNIQUE INDEX uq_org_ai_config_org_id ON public.organization_ai_configs USING btree (organization_id)",
+          "is_primary": false,
+          "is_unique": true,
+          "name": "uq_org_ai_config_org_id",
+          "predicate": null
+        }
+      ],
+      "policies": [
+        {
+          "cmd": "ALL",
+          "permissive": "PERMISSIVE",
+          "policyname": "organization_ai_configs_tenant_isolation",
+          "qual": "((current_setting('app.rls_bypass'::text, true) = 'true'::text) OR ((organization_id)::text = current_setting('app.current_org_id'::text, true)))",
+          "roles": [
+            "public"
+          ],
+          "using_required": true,
+          "with_check": "((current_setting('app.rls_bypass'::text, true) = 'true'::text) OR ((organization_id)::text = current_setting('app.current_org_id'::text, true)))",
+          "with_check_required": true
+        }
+      ],
+      "policy_count": 1,
+      "primary_key": {
+        "columns": [
+          "id"
+        ],
+        "name": "organization_ai_configs_pkey"
+      },
+      "rls_enabled": true,
+      "rls_forced": true,
+      "schema": "public",
+      "table": "organization_ai_configs",
+      "unique_constraints": [
+        {
+          "columns": [
+            "organization_id"
+          ],
+          "name": "uq_org_ai_config_org_id"
+        }
+      ]
+    },
+    {
+      "columns": [
+        {
+          "data_type": "character varying(36)",
+          "name": "id",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(36)",
+          "name": "organization_id",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(320)",
+          "name": "email",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(32)",
+          "name": "role",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(64)",
+          "name": "token_hash",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(32)",
+          "name": "status",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(36)",
+          "name": "invited_by_user_id",
+          "not_null": false
+        },
+        {
+          "data_type": "character varying(36)",
+          "name": "accepted_by_user_id",
+          "not_null": false
+        },
+        {
+          "data_type": "timestamp with time zone",
+          "name": "expires_at",
+          "not_null": true
+        },
+        {
+          "data_type": "timestamp with time zone",
+          "name": "accepted_at",
+          "not_null": false
+        },
+        {
+          "data_type": "timestamp with time zone",
+          "name": "revoked_at",
+          "not_null": false
+        },
+        {
+          "data_type": "timestamp with time zone",
+          "name": "created_at",
+          "not_null": true
+        },
+        {
+          "data_type": "timestamp with time zone",
+          "name": "updated_at",
+          "not_null": true
+        }
+      ],
+      "foreign_keys": [
+        {
+          "columns": [
+            "accepted_by_user_id"
+          ],
+          "name": "organization_invitations_accepted_by_user_id_fkey",
+          "on_delete": "SET NULL",
+          "on_update": "NO ACTION",
+          "ref_columns": [
+            "id"
+          ],
+          "ref_schema": "public",
+          "ref_table": "users"
+        },
+        {
+          "columns": [
+            "invited_by_user_id"
+          ],
+          "name": "organization_invitations_invited_by_user_id_fkey",
+          "on_delete": "SET NULL",
+          "on_update": "NO ACTION",
+          "ref_columns": [
+            "id"
+          ],
+          "ref_schema": "public",
+          "ref_table": "users"
+        },
+        {
+          "columns": [
+            "organization_id"
+          ],
+          "name": "organization_invitations_organization_id_fkey",
+          "on_delete": "CASCADE",
+          "on_update": "NO ACTION",
+          "ref_columns": [
+            "id"
+          ],
+          "ref_schema": "public",
+          "ref_table": "organizations"
+        }
+      ],
+      "indexes": [
+        {
+          "indexdef": "CREATE INDEX ix_invitation_org_email_status ON public.organization_invitations USING btree (organization_id, email, status)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_invitation_org_email_status",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE INDEX ix_organization_invitations_email ON public.organization_invitations USING btree (email)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_organization_invitations_email",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE INDEX ix_organization_invitations_organization_id ON public.organization_invitations USING btree (organization_id)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_organization_invitations_organization_id",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE INDEX ix_organization_invitations_status ON public.organization_invitations USING btree (status)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_organization_invitations_status",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE UNIQUE INDEX ix_organization_invitations_token_hash ON public.organization_invitations USING btree (token_hash)",
+          "is_primary": false,
+          "is_unique": true,
+          "name": "ix_organization_invitations_token_hash",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE UNIQUE INDEX organization_invitations_pkey ON public.organization_invitations USING btree (id)",
+          "is_primary": true,
+          "is_unique": true,
+          "name": "organization_invitations_pkey",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE UNIQUE INDEX uq_organization_invitations_token_hash ON public.organization_invitations USING btree (token_hash)",
+          "is_primary": false,
+          "is_unique": true,
+          "name": "uq_organization_invitations_token_hash",
+          "predicate": null
+        }
+      ],
+      "policies": [
+        {
+          "cmd": "ALL",
+          "permissive": "PERMISSIVE",
+          "policyname": "organization_invitations_tenant_isolation",
+          "qual": "((current_setting('app.rls_bypass'::text, true) = 'true'::text) OR ((organization_id)::text = current_setting('app.current_org_id'::text, true)))",
+          "roles": [
+            "public"
+          ],
+          "using_required": true,
+          "with_check": "((current_setting('app.rls_bypass'::text, true) = 'true'::text) OR ((organization_id)::text = current_setting('app.current_org_id'::text, true)))",
+          "with_check_required": true
+        }
+      ],
+      "policy_count": 1,
+      "primary_key": {
+        "columns": [
+          "id"
+        ],
+        "name": "organization_invitations_pkey"
+      },
+      "rls_enabled": true,
+      "rls_forced": true,
+      "schema": "public",
+      "table": "organization_invitations",
+      "unique_constraints": [
+        {
+          "columns": [
+            "token_hash"
+          ],
+          "name": "uq_organization_invitations_token_hash"
+        }
+      ]
+    },
+    {
+      "columns": [
+        {
+          "data_type": "character varying(36)",
+          "name": "id",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(36)",
+          "name": "organization_id",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(36)",
+          "name": "user_id",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(32)",
+          "name": "role",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(32)",
+          "name": "status",
+          "not_null": true
+        },
+        {
+          "data_type": "timestamp with time zone",
+          "name": "invited_at",
+          "not_null": false
+        },
+        {
+          "data_type": "timestamp with time zone",
+          "name": "accepted_at",
+          "not_null": false
+        },
+        {
+          "data_type": "timestamp with time zone",
+          "name": "created_at",
+          "not_null": true
+        },
+        {
+          "data_type": "timestamp with time zone",
+          "name": "updated_at",
+          "not_null": true
+        }
+      ],
+      "foreign_keys": [
+        {
+          "columns": [
+            "organization_id"
+          ],
+          "name": "organization_memberships_organization_id_fkey",
+          "on_delete": "CASCADE",
+          "on_update": "NO ACTION",
+          "ref_columns": [
+            "id"
+          ],
+          "ref_schema": "public",
+          "ref_table": "organizations"
+        },
+        {
+          "columns": [
+            "user_id"
+          ],
+          "name": "organization_memberships_user_id_fkey",
+          "on_delete": "CASCADE",
+          "on_update": "NO ACTION",
+          "ref_columns": [
+            "id"
+          ],
+          "ref_schema": "public",
+          "ref_table": "users"
+        }
+      ],
+      "indexes": [
+        {
+          "indexdef": "CREATE INDEX ix_membership_org_role_status ON public.organization_memberships USING btree (organization_id, role, status)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_membership_org_role_status",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE INDEX ix_organization_memberships_organization_id ON public.organization_memberships USING btree (organization_id)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_organization_memberships_organization_id",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE INDEX ix_organization_memberships_status ON public.organization_memberships USING btree (status)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_organization_memberships_status",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE INDEX ix_organization_memberships_user_id ON public.organization_memberships USING btree (user_id)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_organization_memberships_user_id",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE UNIQUE INDEX organization_memberships_pkey ON public.organization_memberships USING btree (id)",
+          "is_primary": true,
+          "is_unique": true,
+          "name": "organization_memberships_pkey",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE UNIQUE INDEX uq_membership_org_user ON public.organization_memberships USING btree (organization_id, user_id)",
+          "is_primary": false,
+          "is_unique": true,
+          "name": "uq_membership_org_user",
+          "predicate": null
+        }
+      ],
+      "policies": [
+        {
+          "cmd": "ALL",
+          "permissive": "PERMISSIVE",
+          "policyname": "organization_memberships_tenant_isolation",
+          "qual": "((current_setting('app.rls_bypass'::text, true) = 'true'::text) OR ((organization_id)::text = current_setting('app.current_org_id'::text, true)))",
+          "roles": [
+            "public"
+          ],
+          "using_required": true,
+          "with_check": "((current_setting('app.rls_bypass'::text, true) = 'true'::text) OR ((organization_id)::text = current_setting('app.current_org_id'::text, true)))",
+          "with_check_required": true
+        }
+      ],
+      "policy_count": 1,
+      "primary_key": {
+        "columns": [
+          "id"
+        ],
+        "name": "organization_memberships_pkey"
+      },
+      "rls_enabled": true,
+      "rls_forced": true,
+      "schema": "public",
+      "table": "organization_memberships",
+      "unique_constraints": [
+        {
+          "columns": [
+            "organization_id",
+            "user_id"
+          ],
+          "name": "uq_membership_org_user"
+        }
+      ]
+    },
+    {
+      "columns": [
+        {
+          "data_type": "character varying(36)",
+          "name": "id",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(200)",
+          "name": "name",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(120)",
+          "name": "slug",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(32)",
+          "name": "status",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(64)",
+          "name": "data_transfer_policy",
+          "not_null": true
+        },
+        {
+          "data_type": "json",
+          "name": "settings_json",
+          "not_null": true
+        },
+        {
+          "data_type": "timestamp with time zone",
+          "name": "deactivated_at",
+          "not_null": false
+        },
+        {
+          "data_type": "timestamp with time zone",
+          "name": "created_at",
+          "not_null": true
+        },
+        {
+          "data_type": "timestamp with time zone",
+          "name": "updated_at",
+          "not_null": true
+        }
+      ],
+      "foreign_keys": [],
+      "indexes": [
+        {
+          "indexdef": "CREATE UNIQUE INDEX ix_organizations_slug ON public.organizations USING btree (slug)",
+          "is_primary": false,
+          "is_unique": true,
+          "name": "ix_organizations_slug",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE INDEX ix_organizations_status ON public.organizations USING btree (status)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_organizations_status",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE UNIQUE INDEX organizations_pkey ON public.organizations USING btree (id)",
+          "is_primary": true,
+          "is_unique": true,
+          "name": "organizations_pkey",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE UNIQUE INDEX uq_organizations_slug ON public.organizations USING btree (slug)",
+          "is_primary": false,
+          "is_unique": true,
+          "name": "uq_organizations_slug",
+          "predicate": null
+        }
+      ],
+      "policies": [
+        {
+          "cmd": "ALL",
+          "permissive": "PERMISSIVE",
+          "policyname": "organizations_tenant_isolation",
+          "qual": "((current_setting('app.rls_bypass'::text, true) = 'true'::text) OR ((id)::text = current_setting('app.current_org_id'::text, true)))",
+          "roles": [
+            "public"
+          ],
+          "using_required": true,
+          "with_check": "((current_setting('app.rls_bypass'::text, true) = 'true'::text) OR ((id)::text = current_setting('app.current_org_id'::text, true)))",
+          "with_check_required": true
+        }
+      ],
+      "policy_count": 1,
+      "primary_key": {
+        "columns": [
+          "id"
+        ],
+        "name": "organizations_pkey"
+      },
+      "rls_enabled": true,
+      "rls_forced": true,
+      "schema": "public",
+      "table": "organizations",
+      "unique_constraints": [
+        {
+          "columns": [
+            "slug"
+          ],
+          "name": "uq_organizations_slug"
+        }
+      ]
+    },
+    {
+      "columns": [
+        {
+          "data_type": "character varying(36)",
+          "name": "id",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(36)",
+          "name": "organization_id",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(36)",
+          "name": "ticket_id",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(36)",
+          "name": "previous_assignee_id",
+          "not_null": false
+        },
+        {
+          "data_type": "character varying(36)",
+          "name": "new_assignee_id",
+          "not_null": false
+        },
+        {
+          "data_type": "character varying(36)",
+          "name": "assigned_by_user_id",
+          "not_null": false
+        },
+        {
+          "data_type": "character varying(500)",
+          "name": "reason",
+          "not_null": true
+        },
+        {
+          "data_type": "timestamp with time zone",
+          "name": "created_at",
+          "not_null": true
+        }
+      ],
+      "foreign_keys": [
+        {
+          "columns": [
+            "assigned_by_user_id"
+          ],
+          "name": "ticket_assignment_history_assigned_by_user_id_fkey",
+          "on_delete": "SET NULL",
+          "on_update": "NO ACTION",
+          "ref_columns": [
+            "id"
+          ],
+          "ref_schema": "public",
+          "ref_table": "users"
+        },
+        {
+          "columns": [
+            "new_assignee_id"
+          ],
+          "name": "ticket_assignment_history_new_assignee_id_fkey",
+          "on_delete": "SET NULL",
+          "on_update": "NO ACTION",
+          "ref_columns": [
+            "id"
+          ],
+          "ref_schema": "public",
+          "ref_table": "users"
+        },
+        {
+          "columns": [
+            "organization_id"
+          ],
+          "name": "ticket_assignment_history_organization_id_fkey",
+          "on_delete": "CASCADE",
+          "on_update": "NO ACTION",
+          "ref_columns": [
+            "id"
+          ],
+          "ref_schema": "public",
+          "ref_table": "organizations"
+        },
+        {
+          "columns": [
+            "previous_assignee_id"
+          ],
+          "name": "ticket_assignment_history_previous_assignee_id_fkey",
+          "on_delete": "SET NULL",
+          "on_update": "NO ACTION",
+          "ref_columns": [
+            "id"
+          ],
+          "ref_schema": "public",
+          "ref_table": "users"
+        },
+        {
+          "columns": [
+            "ticket_id"
+          ],
+          "name": "ticket_assignment_history_ticket_id_fkey",
+          "on_delete": "CASCADE",
+          "on_update": "NO ACTION",
+          "ref_columns": [
+            "id"
+          ],
+          "ref_schema": "public",
+          "ref_table": "tickets"
+        }
+      ],
+      "indexes": [
+        {
+          "indexdef": "CREATE INDEX ix_ticket_assign_hist_org_ticket ON public.ticket_assignment_history USING btree (organization_id, ticket_id, created_at)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_ticket_assign_hist_org_ticket",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE INDEX ix_ticket_assignment_history_created_at ON public.ticket_assignment_history USING btree (created_at)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_ticket_assignment_history_created_at",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE INDEX ix_ticket_assignment_history_organization_id ON public.ticket_assignment_history USING btree (organization_id)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_ticket_assignment_history_organization_id",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE INDEX ix_ticket_assignment_history_ticket_id ON public.ticket_assignment_history USING btree (ticket_id)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_ticket_assignment_history_ticket_id",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE UNIQUE INDEX ticket_assignment_history_pkey ON public.ticket_assignment_history USING btree (id)",
+          "is_primary": true,
+          "is_unique": true,
+          "name": "ticket_assignment_history_pkey",
+          "predicate": null
+        }
+      ],
+      "policies": [
+        {
+          "cmd": "ALL",
+          "permissive": "PERMISSIVE",
+          "policyname": "ticket_assignment_history_tenant_isolation",
+          "qual": "((current_setting('app.rls_bypass'::text, true) = 'true'::text) OR ((organization_id)::text = current_setting('app.current_org_id'::text, true)))",
+          "roles": [
+            "public"
+          ],
+          "using_required": true,
+          "with_check": "((current_setting('app.rls_bypass'::text, true) = 'true'::text) OR ((organization_id)::text = current_setting('app.current_org_id'::text, true)))",
+          "with_check_required": true
+        }
+      ],
+      "policy_count": 1,
+      "primary_key": {
+        "columns": [
+          "id"
+        ],
+        "name": "ticket_assignment_history_pkey"
+      },
+      "rls_enabled": true,
+      "rls_forced": true,
+      "schema": "public",
+      "table": "ticket_assignment_history",
+      "unique_constraints": []
+    },
+    {
+      "columns": [
+        {
+          "data_type": "character varying(36)",
+          "name": "organization_id",
+          "not_null": true
+        },
+        {
+          "data_type": "integer",
+          "name": "next_number",
+          "not_null": true
+        },
+        {
+          "data_type": "timestamp with time zone",
+          "name": "updated_at",
+          "not_null": true
+        }
+      ],
+      "foreign_keys": [
+        {
+          "columns": [
+            "organization_id"
+          ],
+          "name": "ticket_counters_organization_id_fkey",
+          "on_delete": "CASCADE",
+          "on_update": "NO ACTION",
+          "ref_columns": [
+            "id"
+          ],
+          "ref_schema": "public",
+          "ref_table": "organizations"
+        }
+      ],
+      "indexes": [
+        {
+          "indexdef": "CREATE UNIQUE INDEX ticket_counters_pkey ON public.ticket_counters USING btree (organization_id)",
+          "is_primary": true,
+          "is_unique": true,
+          "name": "ticket_counters_pkey",
+          "predicate": null
+        }
+      ],
+      "policies": [
+        {
+          "cmd": "ALL",
+          "permissive": "PERMISSIVE",
+          "policyname": "ticket_counters_tenant_isolation",
+          "qual": "((current_setting('app.rls_bypass'::text, true) = 'true'::text) OR ((organization_id)::text = current_setting('app.current_org_id'::text, true)))",
+          "roles": [
+            "public"
+          ],
+          "using_required": true,
+          "with_check": "((current_setting('app.rls_bypass'::text, true) = 'true'::text) OR ((organization_id)::text = current_setting('app.current_org_id'::text, true)))",
+          "with_check_required": true
+        }
+      ],
+      "policy_count": 1,
+      "primary_key": {
+        "columns": [
+          "organization_id"
+        ],
+        "name": "ticket_counters_pkey"
+      },
+      "rls_enabled": true,
+      "rls_forced": true,
+      "schema": "public",
+      "table": "ticket_counters",
+      "unique_constraints": []
+    },
+    {
+      "columns": [
+        {
+          "data_type": "character varying(36)",
+          "name": "id",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(36)",
+          "name": "organization_id",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(36)",
+          "name": "ticket_id",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(36)",
+          "name": "escalated_by_user_id",
+          "not_null": false
+        },
+        {
+          "data_type": "character varying(16)",
+          "name": "previous_priority",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(16)",
+          "name": "new_priority",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(36)",
+          "name": "previous_assignee_id",
+          "not_null": false
+        },
+        {
+          "data_type": "character varying(36)",
+          "name": "new_assignee_id",
+          "not_null": false
+        },
+        {
+          "data_type": "text",
+          "name": "reason",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(120)",
+          "name": "idempotency_key",
+          "not_null": false
+        },
+        {
+          "data_type": "timestamp with time zone",
+          "name": "created_at",
+          "not_null": true
+        }
+      ],
+      "foreign_keys": [
+        {
+          "columns": [
+            "escalated_by_user_id"
+          ],
+          "name": "ticket_escalations_escalated_by_user_id_fkey",
+          "on_delete": "SET NULL",
+          "on_update": "NO ACTION",
+          "ref_columns": [
+            "id"
+          ],
+          "ref_schema": "public",
+          "ref_table": "users"
+        },
+        {
+          "columns": [
+            "new_assignee_id"
+          ],
+          "name": "ticket_escalations_new_assignee_id_fkey",
+          "on_delete": "SET NULL",
+          "on_update": "NO ACTION",
+          "ref_columns": [
+            "id"
+          ],
+          "ref_schema": "public",
+          "ref_table": "users"
+        },
+        {
+          "columns": [
+            "organization_id"
+          ],
+          "name": "ticket_escalations_organization_id_fkey",
+          "on_delete": "CASCADE",
+          "on_update": "NO ACTION",
+          "ref_columns": [
+            "id"
+          ],
+          "ref_schema": "public",
+          "ref_table": "organizations"
+        },
+        {
+          "columns": [
+            "previous_assignee_id"
+          ],
+          "name": "ticket_escalations_previous_assignee_id_fkey",
+          "on_delete": "SET NULL",
+          "on_update": "NO ACTION",
+          "ref_columns": [
+            "id"
+          ],
+          "ref_schema": "public",
+          "ref_table": "users"
+        },
+        {
+          "columns": [
+            "ticket_id"
+          ],
+          "name": "ticket_escalations_ticket_id_fkey",
+          "on_delete": "CASCADE",
+          "on_update": "NO ACTION",
+          "ref_columns": [
+            "id"
+          ],
+          "ref_schema": "public",
+          "ref_table": "tickets"
+        }
+      ],
+      "indexes": [
+        {
+          "indexdef": "CREATE INDEX ix_ticket_escalations_created_at ON public.ticket_escalations USING btree (created_at)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_ticket_escalations_created_at",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE INDEX ix_ticket_escalations_org_ticket ON public.ticket_escalations USING btree (organization_id, ticket_id, created_at)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_ticket_escalations_org_ticket",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE INDEX ix_ticket_escalations_organization_id ON public.ticket_escalations USING btree (organization_id)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_ticket_escalations_organization_id",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE INDEX ix_ticket_escalations_ticket_id ON public.ticket_escalations USING btree (ticket_id)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_ticket_escalations_ticket_id",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE UNIQUE INDEX ticket_escalations_pkey ON public.ticket_escalations USING btree (id)",
+          "is_primary": true,
+          "is_unique": true,
+          "name": "ticket_escalations_pkey",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE UNIQUE INDEX uq_ticket_escalations_idempotency ON public.ticket_escalations USING btree (organization_id, ticket_id, idempotency_key)",
+          "is_primary": false,
+          "is_unique": true,
+          "name": "uq_ticket_escalations_idempotency",
+          "predicate": null
+        }
+      ],
+      "policies": [
+        {
+          "cmd": "ALL",
+          "permissive": "PERMISSIVE",
+          "policyname": "ticket_escalations_tenant_isolation",
+          "qual": "((current_setting('app.rls_bypass'::text, true) = 'true'::text) OR ((organization_id)::text = current_setting('app.current_org_id'::text, true)))",
+          "roles": [
+            "public"
+          ],
+          "using_required": true,
+          "with_check": "((current_setting('app.rls_bypass'::text, true) = 'true'::text) OR ((organization_id)::text = current_setting('app.current_org_id'::text, true)))",
+          "with_check_required": true
+        }
+      ],
+      "policy_count": 1,
+      "primary_key": {
+        "columns": [
+          "id"
+        ],
+        "name": "ticket_escalations_pkey"
+      },
+      "rls_enabled": true,
+      "rls_forced": true,
+      "schema": "public",
+      "table": "ticket_escalations",
+      "unique_constraints": [
+        {
+          "columns": [
+            "organization_id",
+            "ticket_id",
+            "idempotency_key"
+          ],
+          "name": "uq_ticket_escalations_idempotency"
+        }
+      ]
+    },
+    {
+      "columns": [
+        {
+          "data_type": "character varying(36)",
+          "name": "id",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(36)",
+          "name": "organization_id",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(36)",
+          "name": "ticket_id",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(36)",
+          "name": "author_user_id",
+          "not_null": false
+        },
+        {
+          "data_type": "character varying(32)",
+          "name": "message_type",
+          "not_null": true
+        },
+        {
+          "data_type": "text",
+          "name": "content",
+          "not_null": true
+        },
+        {
+          "data_type": "boolean",
+          "name": "is_internal",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(36)",
+          "name": "conversation_message_id",
+          "not_null": false
+        },
+        {
+          "data_type": "timestamp with time zone",
+          "name": "created_at",
+          "not_null": true
+        }
+      ],
+      "foreign_keys": [
+        {
+          "columns": [
+            "author_user_id"
+          ],
+          "name": "ticket_messages_author_user_id_fkey",
+          "on_delete": "SET NULL",
+          "on_update": "NO ACTION",
+          "ref_columns": [
+            "id"
+          ],
+          "ref_schema": "public",
+          "ref_table": "users"
+        },
+        {
+          "columns": [
+            "conversation_message_id"
+          ],
+          "name": "ticket_messages_conversation_message_id_fkey",
+          "on_delete": "SET NULL",
+          "on_update": "NO ACTION",
+          "ref_columns": [
+            "id"
+          ],
+          "ref_schema": "public",
+          "ref_table": "conversation_messages"
+        },
+        {
+          "columns": [
+            "organization_id"
+          ],
+          "name": "ticket_messages_organization_id_fkey",
+          "on_delete": "CASCADE",
+          "on_update": "NO ACTION",
+          "ref_columns": [
+            "id"
+          ],
+          "ref_schema": "public",
+          "ref_table": "organizations"
+        },
+        {
+          "columns": [
+            "ticket_id"
+          ],
+          "name": "ticket_messages_ticket_id_fkey",
+          "on_delete": "CASCADE",
+          "on_update": "NO ACTION",
+          "ref_columns": [
+            "id"
+          ],
+          "ref_schema": "public",
+          "ref_table": "tickets"
+        }
+      ],
+      "indexes": [
+        {
+          "indexdef": "CREATE INDEX ix_ticket_messages_created_at ON public.ticket_messages USING btree (created_at)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_ticket_messages_created_at",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE INDEX ix_ticket_messages_org_ticket_created ON public.ticket_messages USING btree (organization_id, ticket_id, created_at)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_ticket_messages_org_ticket_created",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE INDEX ix_ticket_messages_organization_id ON public.ticket_messages USING btree (organization_id)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_ticket_messages_organization_id",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE INDEX ix_ticket_messages_ticket_id ON public.ticket_messages USING btree (ticket_id)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_ticket_messages_ticket_id",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE UNIQUE INDEX ticket_messages_pkey ON public.ticket_messages USING btree (id)",
+          "is_primary": true,
+          "is_unique": true,
+          "name": "ticket_messages_pkey",
+          "predicate": null
+        }
+      ],
+      "policies": [
+        {
+          "cmd": "ALL",
+          "permissive": "PERMISSIVE",
+          "policyname": "ticket_messages_tenant_isolation",
+          "qual": "((current_setting('app.rls_bypass'::text, true) = 'true'::text) OR ((organization_id)::text = current_setting('app.current_org_id'::text, true)))",
+          "roles": [
+            "public"
+          ],
+          "using_required": true,
+          "with_check": "((current_setting('app.rls_bypass'::text, true) = 'true'::text) OR ((organization_id)::text = current_setting('app.current_org_id'::text, true)))",
+          "with_check_required": true
+        }
+      ],
+      "policy_count": 1,
+      "primary_key": {
+        "columns": [
+          "id"
+        ],
+        "name": "ticket_messages_pkey"
+      },
+      "rls_enabled": true,
+      "rls_forced": true,
+      "schema": "public",
+      "table": "ticket_messages",
+      "unique_constraints": []
+    },
+    {
+      "columns": [
+        {
+          "data_type": "character varying(36)",
+          "name": "id",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(36)",
+          "name": "organization_id",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(32)",
+          "name": "ticket_number",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(36)",
+          "name": "customer_user_id",
+          "not_null": false
+        },
+        {
+          "data_type": "character varying(36)",
+          "name": "conversation_id",
+          "not_null": false
+        },
+        {
+          "data_type": "character varying(36)",
+          "name": "active_conversation_lock",
+          "not_null": false
+        },
+        {
+          "data_type": "character varying(36)",
+          "name": "agent_execution_id",
+          "not_null": false
+        },
+        {
+          "data_type": "character varying(200)",
+          "name": "subject",
+          "not_null": true
+        },
+        {
+          "data_type": "text",
+          "name": "description",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(32)",
+          "name": "status",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(16)",
+          "name": "priority",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(64)",
+          "name": "category",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(24)",
+          "name": "source",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(64)",
+          "name": "handoff_reason",
+          "not_null": false
+        },
+        {
+          "data_type": "text",
+          "name": "handoff_summary",
+          "not_null": false
+        },
+        {
+          "data_type": "json",
+          "name": "evidence_refs_json",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(36)",
+          "name": "assigned_to_user_id",
+          "not_null": false
+        },
+        {
+          "data_type": "character varying(36)",
+          "name": "created_by_user_id",
+          "not_null": false
+        },
+        {
+          "data_type": "character varying(36)",
+          "name": "last_modified_by_user_id",
+          "not_null": false
+        },
+        {
+          "data_type": "integer",
+          "name": "version",
+          "not_null": true
+        },
+        {
+          "data_type": "integer",
+          "name": "reopen_count",
+          "not_null": true
+        },
+        {
+          "data_type": "timestamp with time zone",
+          "name": "first_assigned_at",
+          "not_null": false
+        },
+        {
+          "data_type": "timestamp with time zone",
+          "name": "resolved_at",
+          "not_null": false
+        },
+        {
+          "data_type": "timestamp with time zone",
+          "name": "closed_at",
+          "not_null": false
+        },
+        {
+          "data_type": "timestamp with time zone",
+          "name": "reopened_at",
+          "not_null": false
+        },
+        {
+          "data_type": "timestamp with time zone",
+          "name": "created_at",
+          "not_null": true
+        },
+        {
+          "data_type": "timestamp with time zone",
+          "name": "updated_at",
+          "not_null": true
+        }
+      ],
+      "foreign_keys": [
+        {
+          "columns": [
+            "agent_execution_id"
+          ],
+          "name": "tickets_agent_execution_id_fkey",
+          "on_delete": "SET NULL",
+          "on_update": "NO ACTION",
+          "ref_columns": [
+            "id"
+          ],
+          "ref_schema": "public",
+          "ref_table": "agent_executions"
+        },
+        {
+          "columns": [
+            "assigned_to_user_id"
+          ],
+          "name": "tickets_assigned_to_user_id_fkey",
+          "on_delete": "SET NULL",
+          "on_update": "NO ACTION",
+          "ref_columns": [
+            "id"
+          ],
+          "ref_schema": "public",
+          "ref_table": "users"
+        },
+        {
+          "columns": [
+            "conversation_id"
+          ],
+          "name": "tickets_conversation_id_fkey",
+          "on_delete": "SET NULL",
+          "on_update": "NO ACTION",
+          "ref_columns": [
+            "id"
+          ],
+          "ref_schema": "public",
+          "ref_table": "conversations"
+        },
+        {
+          "columns": [
+            "created_by_user_id"
+          ],
+          "name": "tickets_created_by_user_id_fkey",
+          "on_delete": "SET NULL",
+          "on_update": "NO ACTION",
+          "ref_columns": [
+            "id"
+          ],
+          "ref_schema": "public",
+          "ref_table": "users"
+        },
+        {
+          "columns": [
+            "customer_user_id"
+          ],
+          "name": "tickets_customer_user_id_fkey",
+          "on_delete": "SET NULL",
+          "on_update": "NO ACTION",
+          "ref_columns": [
+            "id"
+          ],
+          "ref_schema": "public",
+          "ref_table": "users"
+        },
+        {
+          "columns": [
+            "last_modified_by_user_id"
+          ],
+          "name": "tickets_last_modified_by_user_id_fkey",
+          "on_delete": "SET NULL",
+          "on_update": "NO ACTION",
+          "ref_columns": [
+            "id"
+          ],
+          "ref_schema": "public",
+          "ref_table": "users"
+        },
+        {
+          "columns": [
+            "organization_id"
+          ],
+          "name": "tickets_organization_id_fkey",
+          "on_delete": "CASCADE",
+          "on_update": "NO ACTION",
+          "ref_columns": [
+            "id"
+          ],
+          "ref_schema": "public",
+          "ref_table": "organizations"
+        }
+      ],
+      "indexes": [
+        {
+          "indexdef": "CREATE INDEX ix_tickets_agent_execution_id ON public.tickets USING btree (agent_execution_id)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_tickets_agent_execution_id",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE INDEX ix_tickets_assigned_to_user_id ON public.tickets USING btree (assigned_to_user_id)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_tickets_assigned_to_user_id",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE INDEX ix_tickets_category ON public.tickets USING btree (category)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_tickets_category",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE INDEX ix_tickets_conversation_id ON public.tickets USING btree (conversation_id)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_tickets_conversation_id",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE INDEX ix_tickets_created_at ON public.tickets USING btree (created_at)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_tickets_created_at",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE INDEX ix_tickets_customer_user_id ON public.tickets USING btree (customer_user_id)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_tickets_customer_user_id",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE INDEX ix_tickets_org_assignee ON public.tickets USING btree (organization_id, assigned_to_user_id)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_tickets_org_assignee",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE INDEX ix_tickets_org_customer ON public.tickets USING btree (organization_id, customer_user_id)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_tickets_org_customer",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE INDEX ix_tickets_org_status_priority ON public.tickets USING btree (organization_id, status, priority)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_tickets_org_status_priority",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE INDEX ix_tickets_organization_id ON public.tickets USING btree (organization_id)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_tickets_organization_id",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE INDEX ix_tickets_priority ON public.tickets USING btree (priority)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_tickets_priority",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE INDEX ix_tickets_source ON public.tickets USING btree (source)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_tickets_source",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE INDEX ix_tickets_status ON public.tickets USING btree (status)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_tickets_status",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE UNIQUE INDEX tickets_pkey ON public.tickets USING btree (id)",
+          "is_primary": true,
+          "is_unique": true,
+          "name": "tickets_pkey",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE UNIQUE INDEX uq_tickets_org_active_conversation ON public.tickets USING btree (organization_id, active_conversation_lock)",
+          "is_primary": false,
+          "is_unique": true,
+          "name": "uq_tickets_org_active_conversation",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE UNIQUE INDEX uq_tickets_org_agent_execution ON public.tickets USING btree (organization_id, agent_execution_id)",
+          "is_primary": false,
+          "is_unique": true,
+          "name": "uq_tickets_org_agent_execution",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE UNIQUE INDEX uq_tickets_org_number ON public.tickets USING btree (organization_id, ticket_number)",
+          "is_primary": false,
+          "is_unique": true,
+          "name": "uq_tickets_org_number",
+          "predicate": null
+        }
+      ],
+      "policies": [
+        {
+          "cmd": "ALL",
+          "permissive": "PERMISSIVE",
+          "policyname": "tickets_tenant_isolation",
+          "qual": "((current_setting('app.rls_bypass'::text, true) = 'true'::text) OR ((organization_id)::text = current_setting('app.current_org_id'::text, true)))",
+          "roles": [
+            "public"
+          ],
+          "using_required": true,
+          "with_check": "((current_setting('app.rls_bypass'::text, true) = 'true'::text) OR ((organization_id)::text = current_setting('app.current_org_id'::text, true)))",
+          "with_check_required": true
+        }
+      ],
+      "policy_count": 1,
+      "primary_key": {
+        "columns": [
+          "id"
+        ],
+        "name": "tickets_pkey"
+      },
+      "rls_enabled": true,
+      "rls_forced": true,
+      "schema": "public",
+      "table": "tickets",
+      "unique_constraints": [
+        {
+          "columns": [
+            "organization_id",
+            "active_conversation_lock"
+          ],
+          "name": "uq_tickets_org_active_conversation"
+        },
+        {
+          "columns": [
+            "organization_id",
+            "agent_execution_id"
+          ],
+          "name": "uq_tickets_org_agent_execution"
+        },
+        {
+          "columns": [
+            "organization_id",
+            "ticket_number"
+          ],
+          "name": "uq_tickets_org_number"
+        }
+      ]
+    },
+    {
+      "columns": [
+        {
+          "data_type": "character varying(36)",
+          "name": "id",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(36)",
+          "name": "organization_id",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(36)",
+          "name": "integration_id",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(80)",
+          "name": "event_type",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(120)",
+          "name": "idempotency_key",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(24)",
+          "name": "status",
+          "not_null": true
+        },
+        {
+          "data_type": "integer",
+          "name": "attempts",
+          "not_null": true
+        },
+        {
+          "data_type": "integer",
+          "name": "http_status",
+          "not_null": false
+        },
+        {
+          "data_type": "text",
+          "name": "last_error",
+          "not_null": false
+        },
+        {
+          "data_type": "timestamp with time zone",
+          "name": "created_at",
+          "not_null": true
+        },
+        {
+          "data_type": "integer",
+          "name": "max_attempts",
+          "not_null": true
+        },
+        {
+          "data_type": "timestamp with time zone",
+          "name": "next_retry_at",
+          "not_null": false
+        },
+        {
+          "data_type": "timestamp with time zone",
+          "name": "delivered_at",
+          "not_null": false
+        },
+        {
+          "data_type": "timestamp with time zone",
+          "name": "updated_at",
+          "not_null": false
+        },
+        {
+          "data_type": "json",
+          "name": "payload_json",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(16)",
+          "name": "payload_version",
+          "not_null": true
+        },
+        {
+          "data_type": "boolean",
+          "name": "terminal_failure",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(120)",
+          "name": "lease_owner",
+          "not_null": false
+        },
+        {
+          "data_type": "timestamp with time zone",
+          "name": "lease_expires_at",
+          "not_null": false
+        },
+        {
+          "data_type": "timestamp with time zone",
+          "name": "last_attempt_at",
+          "not_null": false
+        }
+      ],
+      "foreign_keys": [
+        {
+          "columns": [
+            "integration_id"
+          ],
+          "name": "webhook_deliveries_integration_id_fkey",
+          "on_delete": "CASCADE",
+          "on_update": "NO ACTION",
+          "ref_columns": [
+            "id"
+          ],
+          "ref_schema": "public",
+          "ref_table": "integration_instances"
+        },
+        {
+          "columns": [
+            "organization_id"
+          ],
+          "name": "webhook_deliveries_organization_id_fkey",
+          "on_delete": "CASCADE",
+          "on_update": "NO ACTION",
+          "ref_columns": [
+            "id"
+          ],
+          "ref_schema": "public",
+          "ref_table": "organizations"
+        }
+      ],
+      "indexes": [
+        {
+          "indexdef": "CREATE INDEX ix_webhook_deliveries_created_at ON public.webhook_deliveries USING btree (created_at)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_webhook_deliveries_created_at",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE INDEX ix_webhook_deliveries_due ON public.webhook_deliveries USING btree (status, next_retry_at, lease_expires_at)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_webhook_deliveries_due",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE INDEX ix_webhook_deliveries_integration_id ON public.webhook_deliveries USING btree (integration_id)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_webhook_deliveries_integration_id",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE INDEX ix_webhook_deliveries_org_integration ON public.webhook_deliveries USING btree (organization_id, integration_id, created_at)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_webhook_deliveries_org_integration",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE INDEX ix_webhook_deliveries_organization_id ON public.webhook_deliveries USING btree (organization_id)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_webhook_deliveries_organization_id",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE UNIQUE INDEX uq_webhook_deliveries_idempotency ON public.webhook_deliveries USING btree (organization_id, integration_id, idempotency_key)",
+          "is_primary": false,
+          "is_unique": true,
+          "name": "uq_webhook_deliveries_idempotency",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE UNIQUE INDEX webhook_deliveries_pkey ON public.webhook_deliveries USING btree (id)",
+          "is_primary": true,
+          "is_unique": true,
+          "name": "webhook_deliveries_pkey",
+          "predicate": null
+        }
+      ],
+      "policies": [
+        {
+          "cmd": "ALL",
+          "permissive": "PERMISSIVE",
+          "policyname": "webhook_deliveries_tenant_isolation",
+          "qual": "((current_setting('app.rls_bypass'::text, true) = 'true'::text) OR ((organization_id)::text = current_setting('app.current_org_id'::text, true)))",
+          "roles": [
+            "public"
+          ],
+          "using_required": true,
+          "with_check": "((current_setting('app.rls_bypass'::text, true) = 'true'::text) OR ((organization_id)::text = current_setting('app.current_org_id'::text, true)))",
+          "with_check_required": true
+        }
+      ],
+      "policy_count": 1,
+      "primary_key": {
+        "columns": [
+          "id"
+        ],
+        "name": "webhook_deliveries_pkey"
+      },
+      "rls_enabled": true,
+      "rls_forced": true,
+      "schema": "public",
+      "table": "webhook_deliveries",
+      "unique_constraints": [
+        {
+          "columns": [
+            "organization_id",
+            "integration_id",
+            "idempotency_key"
+          ],
+          "name": "uq_webhook_deliveries_idempotency"
+        }
+      ]
+    },
+    {
+      "columns": [
+        {
+          "data_type": "character varying(36)",
+          "name": "id",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(36)",
+          "name": "organization_id",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(36)",
+          "name": "integration_id",
+          "not_null": true
+        },
+        {
+          "data_type": "character varying(128)",
+          "name": "nonce",
+          "not_null": true
+        },
+        {
+          "data_type": "timestamp with time zone",
+          "name": "received_at",
+          "not_null": true
+        }
+      ],
+      "foreign_keys": [
+        {
+          "columns": [
+            "integration_id"
+          ],
+          "name": "webhook_replay_nonces_integration_id_fkey",
+          "on_delete": "CASCADE",
+          "on_update": "NO ACTION",
+          "ref_columns": [
+            "id"
+          ],
+          "ref_schema": "public",
+          "ref_table": "integration_instances"
+        },
+        {
+          "columns": [
+            "organization_id"
+          ],
+          "name": "webhook_replay_nonces_organization_id_fkey",
+          "on_delete": "CASCADE",
+          "on_update": "NO ACTION",
+          "ref_columns": [
+            "id"
+          ],
+          "ref_schema": "public",
+          "ref_table": "organizations"
+        }
+      ],
+      "indexes": [
+        {
+          "indexdef": "CREATE INDEX ix_webhook_replay_nonces_integration_id ON public.webhook_replay_nonces USING btree (integration_id)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_webhook_replay_nonces_integration_id",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE INDEX ix_webhook_replay_nonces_organization_id ON public.webhook_replay_nonces USING btree (organization_id)",
+          "is_primary": false,
+          "is_unique": false,
+          "name": "ix_webhook_replay_nonces_organization_id",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE UNIQUE INDEX uq_webhook_replay_nonce ON public.webhook_replay_nonces USING btree (organization_id, integration_id, nonce)",
+          "is_primary": false,
+          "is_unique": true,
+          "name": "uq_webhook_replay_nonce",
+          "predicate": null
+        },
+        {
+          "indexdef": "CREATE UNIQUE INDEX webhook_replay_nonces_pkey ON public.webhook_replay_nonces USING btree (id)",
+          "is_primary": true,
+          "is_unique": true,
+          "name": "webhook_replay_nonces_pkey",
+          "predicate": null
+        }
+      ],
+      "policies": [
+        {
+          "cmd": "ALL",
+          "permissive": "PERMISSIVE",
+          "policyname": "webhook_replay_nonces_tenant_isolation",
+          "qual": "((current_setting('app.rls_bypass'::text, true) = 'true'::text) OR ((organization_id)::text = current_setting('app.current_org_id'::text, true)))",
+          "roles": [
+            "public"
+          ],
+          "using_required": true,
+          "with_check": "((current_setting('app.rls_bypass'::text, true) = 'true'::text) OR ((organization_id)::text = current_setting('app.current_org_id'::text, true)))",
+          "with_check_required": true
+        }
+      ],
+      "policy_count": 1,
+      "primary_key": {
+        "columns": [
+          "id"
+        ],
+        "name": "webhook_replay_nonces_pkey"
+      },
+      "rls_enabled": true,
+      "rls_forced": true,
+      "schema": "public",
+      "table": "webhook_replay_nonces",
+      "unique_constraints": [
+        {
+          "columns": [
+            "organization_id",
+            "integration_id",
+            "nonce"
+          ],
+          "name": "uq_webhook_replay_nonce"
+        }
+      ]
+    }
   ],
   "tenant_tables": [
     "agent_executions",
@@ -38,945 +4554,5 @@
     "tickets",
     "webhook_deliveries",
     "webhook_replay_nonces"
-  ],
-  "row_count_tables": [
-    "organizations",
-    "organization_memberships",
-    "tickets",
-    "conversations",
-    "documents",
-    "integration_instances",
-    "webhook_deliveries",
-    "audit_events"
-  ],
-  "table_specs": [
-    {
-      "schema": "public",
-      "table": "agent_executions",
-      "source_migration": "0005_phase4_conversations_agent",
-      "tenant_column": "organization_id",
-      "rls_enabled": true,
-      "rls_forced": true,
-      "primary_key_columns": [
-        "id"
-      ],
-      "required_columns": [
-        "id",
-        "organization_id"
-      ],
-      "required_indexes": [
-        "ix_agent_exec_org_conv",
-        "ix_agent_exec_org_outcome",
-        "ix_agent_executions_conversation_id",
-        "ix_agent_executions_created_at",
-        "ix_agent_executions_organization_id",
-        "ix_agent_executions_outcome"
-      ],
-      "policies": [
-        {
-          "policyname": "agent_executions_tenant_isolation",
-          "permissive": "PERMISSIVE",
-          "cmd": "ALL",
-          "roles": [
-            "public"
-          ],
-          "using_required": true,
-          "with_check_required": true,
-          "normalized_using": "current_setting('app.rls_bypass',true)='true'ororganization_id=current_setting('app.current_org_id',true)",
-          "normalized_with_check": "current_setting('app.rls_bypass',true)='true'ororganization_id=current_setting('app.current_org_id',true)",
-          "normalized_using_alt": "organization_id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'",
-          "normalized_with_check_alt": "organization_id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'"
-        }
-      ]
-    },
-    {
-      "schema": "public",
-      "table": "ai_usage_events",
-      "source_migration": "0004_phase3_providers_routing_usage",
-      "tenant_column": "organization_id",
-      "rls_enabled": true,
-      "rls_forced": true,
-      "primary_key_columns": [
-        "id"
-      ],
-      "required_columns": [
-        "id",
-        "organization_id"
-      ],
-      "required_indexes": [
-        "ix_ai_usage_events_capability",
-        "ix_ai_usage_events_created_at",
-        "ix_ai_usage_events_model_id",
-        "ix_ai_usage_events_organization_id",
-        "ix_ai_usage_events_provider_id",
-        "ix_ai_usage_events_routing_decision_id",
-        "ix_ai_usage_org_created",
-        "ix_ai_usage_org_provider_model"
-      ],
-      "policies": [
-        {
-          "policyname": "ai_usage_events_tenant_isolation",
-          "permissive": "PERMISSIVE",
-          "cmd": "ALL",
-          "roles": [
-            "public"
-          ],
-          "using_required": true,
-          "with_check_required": true,
-          "normalized_using": "current_setting('app.rls_bypass',true)='true'ororganization_id=current_setting('app.current_org_id',true)",
-          "normalized_with_check": "current_setting('app.rls_bypass',true)='true'ororganization_id=current_setting('app.current_org_id',true)",
-          "normalized_using_alt": "organization_id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'",
-          "normalized_with_check_alt": "organization_id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'"
-        }
-      ]
-    },
-    {
-      "schema": "public",
-      "table": "audit_events",
-      "source_migration": "0002_phase1_core_tenant_auth",
-      "tenant_column": "organization_id",
-      "rls_enabled": true,
-      "rls_forced": true,
-      "primary_key_columns": [
-        "id"
-      ],
-      "required_columns": [
-        "id",
-        "organization_id"
-      ],
-      "required_indexes": [
-        "ix_audit_events_action",
-        "ix_audit_events_actor_user_id",
-        "ix_audit_events_created_at",
-        "ix_audit_events_org_action",
-        "ix_audit_events_org_created",
-        "ix_audit_events_organization_id"
-      ],
-      "policies": [
-        {
-          "policyname": "audit_events_tenant_isolation",
-          "permissive": "PERMISSIVE",
-          "cmd": "ALL",
-          "roles": [
-            "public"
-          ],
-          "using_required": true,
-          "with_check_required": true,
-          "normalized_using": "current_setting('app.rls_bypass',true)='true'ororganization_id=current_setting('app.current_org_id',true)",
-          "normalized_with_check": "current_setting('app.rls_bypass',true)='true'ororganization_id=current_setting('app.current_org_id',true)",
-          "normalized_using_alt": "organization_id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'",
-          "normalized_with_check_alt": "organization_id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'"
-        }
-      ]
-    },
-    {
-      "schema": "public",
-      "table": "chunk_embeddings",
-      "source_migration": "0003_phase2_documents_knowledge_rag",
-      "tenant_column": "organization_id",
-      "rls_enabled": true,
-      "rls_forced": true,
-      "primary_key_columns": [
-        "id"
-      ],
-      "required_columns": [
-        "id",
-        "organization_id"
-      ],
-      "required_indexes": [
-        "ix_chunk_embeddings_chunk_id",
-        "ix_chunk_embeddings_document_id",
-        "ix_chunk_embeddings_organization_id",
-        "ix_chunk_embeddings_version_id",
-        "ix_embeddings_org_model_dims"
-      ],
-      "policies": [
-        {
-          "policyname": "chunk_embeddings_tenant_isolation",
-          "permissive": "PERMISSIVE",
-          "cmd": "ALL",
-          "roles": [
-            "public"
-          ],
-          "using_required": true,
-          "with_check_required": true,
-          "normalized_using": "current_setting('app.rls_bypass',true)='true'ororganization_id=current_setting('app.current_org_id',true)",
-          "normalized_with_check": "current_setting('app.rls_bypass',true)='true'ororganization_id=current_setting('app.current_org_id',true)",
-          "normalized_using_alt": "organization_id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'",
-          "normalized_with_check_alt": "organization_id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'"
-        }
-      ]
-    },
-    {
-      "schema": "public",
-      "table": "collection_documents",
-      "source_migration": "0003_phase2_documents_knowledge_rag",
-      "tenant_column": "organization_id",
-      "rls_enabled": true,
-      "rls_forced": true,
-      "primary_key_columns": [
-        "id"
-      ],
-      "required_columns": [
-        "id",
-        "organization_id"
-      ],
-      "required_indexes": [
-        "ix_collection_docs_org_collection",
-        "ix_collection_documents_collection_id",
-        "ix_collection_documents_document_id",
-        "ix_collection_documents_organization_id"
-      ],
-      "policies": [
-        {
-          "policyname": "collection_documents_tenant_isolation",
-          "permissive": "PERMISSIVE",
-          "cmd": "ALL",
-          "roles": [
-            "public"
-          ],
-          "using_required": true,
-          "with_check_required": true,
-          "normalized_using": "current_setting('app.rls_bypass',true)='true'ororganization_id=current_setting('app.current_org_id',true)",
-          "normalized_with_check": "current_setting('app.rls_bypass',true)='true'ororganization_id=current_setting('app.current_org_id',true)",
-          "normalized_using_alt": "organization_id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'",
-          "normalized_with_check_alt": "organization_id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'"
-        }
-      ]
-    },
-    {
-      "schema": "public",
-      "table": "conversation_messages",
-      "source_migration": "0005_phase4_conversations_agent",
-      "tenant_column": "organization_id",
-      "rls_enabled": true,
-      "rls_forced": true,
-      "primary_key_columns": [
-        "id"
-      ],
-      "required_columns": [
-        "id",
-        "organization_id"
-      ],
-      "required_indexes": [
-        "ix_conv_messages_org_conv_created",
-        "ix_conversation_messages_conversation_id",
-        "ix_conversation_messages_created_at",
-        "ix_conversation_messages_organization_id"
-      ],
-      "policies": [
-        {
-          "policyname": "conversation_messages_tenant_isolation",
-          "permissive": "PERMISSIVE",
-          "cmd": "ALL",
-          "roles": [
-            "public"
-          ],
-          "using_required": true,
-          "with_check_required": true,
-          "normalized_using": "current_setting('app.rls_bypass',true)='true'ororganization_id=current_setting('app.current_org_id',true)",
-          "normalized_with_check": "current_setting('app.rls_bypass',true)='true'ororganization_id=current_setting('app.current_org_id',true)",
-          "normalized_using_alt": "organization_id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'",
-          "normalized_with_check_alt": "organization_id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'"
-        }
-      ]
-    },
-    {
-      "schema": "public",
-      "table": "conversations",
-      "source_migration": "0005_phase4_conversations_agent",
-      "tenant_column": "organization_id",
-      "rls_enabled": true,
-      "rls_forced": true,
-      "primary_key_columns": [
-        "id"
-      ],
-      "required_columns": [
-        "id",
-        "organization_id"
-      ],
-      "required_indexes": [
-        "ix_conversations_org_owner",
-        "ix_conversations_organization_id",
-        "ix_conversations_owner_user_id",
-        "ix_conversations_status"
-      ],
-      "policies": [
-        {
-          "policyname": "conversations_tenant_isolation",
-          "permissive": "PERMISSIVE",
-          "cmd": "ALL",
-          "roles": [
-            "public"
-          ],
-          "using_required": true,
-          "with_check_required": true,
-          "normalized_using": "current_setting('app.rls_bypass',true)='true'ororganization_id=current_setting('app.current_org_id',true)",
-          "normalized_with_check": "current_setting('app.rls_bypass',true)='true'ororganization_id=current_setting('app.current_org_id',true)",
-          "normalized_using_alt": "organization_id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'",
-          "normalized_with_check_alt": "organization_id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'"
-        }
-      ]
-    },
-    {
-      "schema": "public",
-      "table": "document_chunks",
-      "source_migration": "0003_phase2_documents_knowledge_rag",
-      "tenant_column": "organization_id",
-      "rls_enabled": true,
-      "rls_forced": true,
-      "primary_key_columns": [
-        "id"
-      ],
-      "required_columns": [
-        "id",
-        "organization_id"
-      ],
-      "required_indexes": [
-        "ix_chunks_org_version",
-        "ix_document_chunks_content_checksum",
-        "ix_document_chunks_document_id",
-        "ix_document_chunks_organization_id",
-        "ix_document_chunks_version_id"
-      ],
-      "policies": [
-        {
-          "policyname": "document_chunks_tenant_isolation",
-          "permissive": "PERMISSIVE",
-          "cmd": "ALL",
-          "roles": [
-            "public"
-          ],
-          "using_required": true,
-          "with_check_required": true,
-          "normalized_using": "current_setting('app.rls_bypass',true)='true'ororganization_id=current_setting('app.current_org_id',true)",
-          "normalized_with_check": "current_setting('app.rls_bypass',true)='true'ororganization_id=current_setting('app.current_org_id',true)",
-          "normalized_using_alt": "organization_id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'",
-          "normalized_with_check_alt": "organization_id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'"
-        }
-      ]
-    },
-    {
-      "schema": "public",
-      "table": "document_processing_jobs",
-      "source_migration": "0003_phase2_documents_knowledge_rag",
-      "tenant_column": "organization_id",
-      "rls_enabled": true,
-      "rls_forced": true,
-      "primary_key_columns": [
-        "id"
-      ],
-      "required_columns": [
-        "id",
-        "organization_id"
-      ],
-      "required_indexes": [
-        "ix_doc_jobs_org_status",
-        "ix_document_processing_jobs_document_id",
-        "ix_document_processing_jobs_organization_id",
-        "ix_document_processing_jobs_status",
-        "ix_document_processing_jobs_version_id"
-      ],
-      "policies": [
-        {
-          "policyname": "document_processing_jobs_tenant_isolation",
-          "permissive": "PERMISSIVE",
-          "cmd": "ALL",
-          "roles": [
-            "public"
-          ],
-          "using_required": true,
-          "with_check_required": true,
-          "normalized_using": "current_setting('app.rls_bypass',true)='true'ororganization_id=current_setting('app.current_org_id',true)",
-          "normalized_with_check": "current_setting('app.rls_bypass',true)='true'ororganization_id=current_setting('app.current_org_id',true)",
-          "normalized_using_alt": "organization_id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'",
-          "normalized_with_check_alt": "organization_id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'"
-        }
-      ]
-    },
-    {
-      "schema": "public",
-      "table": "document_versions",
-      "source_migration": "0003_phase2_documents_knowledge_rag",
-      "tenant_column": "organization_id",
-      "rls_enabled": true,
-      "rls_forced": true,
-      "primary_key_columns": [
-        "id"
-      ],
-      "required_columns": [
-        "id",
-        "organization_id"
-      ],
-      "required_indexes": [
-        "ix_doc_versions_org_doc",
-        "ix_document_versions_document_id",
-        "ix_document_versions_organization_id"
-      ],
-      "policies": [
-        {
-          "policyname": "document_versions_tenant_isolation",
-          "permissive": "PERMISSIVE",
-          "cmd": "ALL",
-          "roles": [
-            "public"
-          ],
-          "using_required": true,
-          "with_check_required": true,
-          "normalized_using": "current_setting('app.rls_bypass',true)='true'ororganization_id=current_setting('app.current_org_id',true)",
-          "normalized_with_check": "current_setting('app.rls_bypass',true)='true'ororganization_id=current_setting('app.current_org_id',true)",
-          "normalized_using_alt": "organization_id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'",
-          "normalized_with_check_alt": "organization_id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'"
-        }
-      ]
-    },
-    {
-      "schema": "public",
-      "table": "documents",
-      "source_migration": "0003_phase2_documents_knowledge_rag",
-      "tenant_column": "organization_id",
-      "rls_enabled": true,
-      "rls_forced": true,
-      "primary_key_columns": [
-        "id"
-      ],
-      "required_columns": [
-        "id",
-        "organization_id"
-      ],
-      "required_indexes": [
-        "ix_documents_checksum",
-        "ix_documents_org_checksum",
-        "ix_documents_org_status",
-        "ix_documents_organization_id",
-        "ix_documents_status"
-      ],
-      "policies": [
-        {
-          "policyname": "documents_tenant_isolation",
-          "permissive": "PERMISSIVE",
-          "cmd": "ALL",
-          "roles": [
-            "public"
-          ],
-          "using_required": true,
-          "with_check_required": true,
-          "normalized_using": "current_setting('app.rls_bypass',true)='true'ororganization_id=current_setting('app.current_org_id',true)",
-          "normalized_with_check": "current_setting('app.rls_bypass',true)='true'ororganization_id=current_setting('app.current_org_id',true)",
-          "normalized_using_alt": "organization_id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'",
-          "normalized_with_check_alt": "organization_id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'"
-        }
-      ]
-    },
-    {
-      "schema": "public",
-      "table": "embedding_reindex_jobs",
-      "source_migration": "0004_phase3_providers_routing_usage",
-      "tenant_column": "organization_id",
-      "rls_enabled": true,
-      "rls_forced": true,
-      "primary_key_columns": [
-        "id"
-      ],
-      "required_columns": [
-        "id",
-        "organization_id"
-      ],
-      "required_indexes": [
-        "ix_embedding_reindex_jobs_organization_id",
-        "ix_embedding_reindex_jobs_status",
-        "ix_reindex_org_status"
-      ],
-      "policies": [
-        {
-          "policyname": "embedding_reindex_jobs_tenant_isolation",
-          "permissive": "PERMISSIVE",
-          "cmd": "ALL",
-          "roles": [
-            "public"
-          ],
-          "using_required": true,
-          "with_check_required": true,
-          "normalized_using": "current_setting('app.rls_bypass',true)='true'ororganization_id=current_setting('app.current_org_id',true)",
-          "normalized_with_check": "current_setting('app.rls_bypass',true)='true'ororganization_id=current_setting('app.current_org_id',true)",
-          "normalized_using_alt": "organization_id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'",
-          "normalized_with_check_alt": "organization_id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'"
-        }
-      ]
-    },
-    {
-      "schema": "public",
-      "table": "integration_instances",
-      "source_migration": "0008_phase6_integrations_events",
-      "tenant_column": "organization_id",
-      "rls_enabled": true,
-      "rls_forced": true,
-      "primary_key_columns": [
-        "id"
-      ],
-      "required_columns": [
-        "id",
-        "organization_id"
-      ],
-      "required_indexes": [
-        "ix_integration_instances_organization_id",
-        "ix_integrations_org_status"
-      ],
-      "policies": [
-        {
-          "policyname": "integration_instances_tenant_isolation",
-          "permissive": "PERMISSIVE",
-          "cmd": "ALL",
-          "roles": [
-            "public"
-          ],
-          "using_required": true,
-          "with_check_required": true,
-          "normalized_using": "current_setting('app.rls_bypass',true)='true'ororganization_id=current_setting('app.current_org_id',true)",
-          "normalized_with_check": "current_setting('app.rls_bypass',true)='true'ororganization_id=current_setting('app.current_org_id',true)",
-          "normalized_using_alt": "organization_id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'",
-          "normalized_with_check_alt": "organization_id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'"
-        }
-      ]
-    },
-    {
-      "schema": "public",
-      "table": "knowledge_collections",
-      "source_migration": "0003_phase2_documents_knowledge_rag",
-      "tenant_column": "organization_id",
-      "rls_enabled": true,
-      "rls_forced": true,
-      "primary_key_columns": [
-        "id"
-      ],
-      "required_columns": [
-        "id",
-        "organization_id"
-      ],
-      "required_indexes": [
-        "ix_knowledge_collections_organization_id",
-        "ix_knowledge_collections_status"
-      ],
-      "policies": [
-        {
-          "policyname": "knowledge_collections_tenant_isolation",
-          "permissive": "PERMISSIVE",
-          "cmd": "ALL",
-          "roles": [
-            "public"
-          ],
-          "using_required": true,
-          "with_check_required": true,
-          "normalized_using": "current_setting('app.rls_bypass',true)='true'ororganization_id=current_setting('app.current_org_id',true)",
-          "normalized_with_check": "current_setting('app.rls_bypass',true)='true'ororganization_id=current_setting('app.current_org_id',true)",
-          "normalized_using_alt": "organization_id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'",
-          "normalized_with_check_alt": "organization_id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'"
-        }
-      ]
-    },
-    {
-      "schema": "public",
-      "table": "organization_ai_configs",
-      "source_migration": "0004_phase3_providers_routing_usage",
-      "tenant_column": "organization_id",
-      "rls_enabled": true,
-      "rls_forced": true,
-      "primary_key_columns": [
-        "id"
-      ],
-      "required_columns": [
-        "id",
-        "organization_id"
-      ],
-      "required_indexes": [
-        "ix_organization_ai_configs_organization_id"
-      ],
-      "policies": [
-        {
-          "policyname": "organization_ai_configs_tenant_isolation",
-          "permissive": "PERMISSIVE",
-          "cmd": "ALL",
-          "roles": [
-            "public"
-          ],
-          "using_required": true,
-          "with_check_required": true,
-          "normalized_using": "current_setting('app.rls_bypass',true)='true'ororganization_id=current_setting('app.current_org_id',true)",
-          "normalized_with_check": "current_setting('app.rls_bypass',true)='true'ororganization_id=current_setting('app.current_org_id',true)",
-          "normalized_using_alt": "organization_id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'",
-          "normalized_with_check_alt": "organization_id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'"
-        }
-      ]
-    },
-    {
-      "schema": "public",
-      "table": "organization_invitations",
-      "source_migration": "0002_phase1_core_tenant_auth",
-      "tenant_column": "organization_id",
-      "rls_enabled": true,
-      "rls_forced": true,
-      "primary_key_columns": [
-        "id"
-      ],
-      "required_columns": [
-        "id",
-        "organization_id"
-      ],
-      "required_indexes": [
-        "ix_invitation_org_email_status",
-        "ix_organization_invitations_email",
-        "ix_organization_invitations_organization_id",
-        "ix_organization_invitations_status",
-        "ix_organization_invitations_token_hash"
-      ],
-      "policies": [
-        {
-          "policyname": "organization_invitations_tenant_isolation",
-          "permissive": "PERMISSIVE",
-          "cmd": "ALL",
-          "roles": [
-            "public"
-          ],
-          "using_required": true,
-          "with_check_required": true,
-          "normalized_using": "current_setting('app.rls_bypass',true)='true'ororganization_id=current_setting('app.current_org_id',true)",
-          "normalized_with_check": "current_setting('app.rls_bypass',true)='true'ororganization_id=current_setting('app.current_org_id',true)",
-          "normalized_using_alt": "organization_id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'",
-          "normalized_with_check_alt": "organization_id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'"
-        }
-      ]
-    },
-    {
-      "schema": "public",
-      "table": "organization_memberships",
-      "source_migration": "0002_phase1_core_tenant_auth",
-      "tenant_column": "organization_id",
-      "rls_enabled": true,
-      "rls_forced": true,
-      "primary_key_columns": [
-        "id"
-      ],
-      "required_columns": [
-        "id",
-        "organization_id"
-      ],
-      "required_indexes": [
-        "ix_membership_org_role_status",
-        "ix_organization_memberships_organization_id",
-        "ix_organization_memberships_status",
-        "ix_organization_memberships_user_id"
-      ],
-      "policies": [
-        {
-          "policyname": "organization_memberships_tenant_isolation",
-          "permissive": "PERMISSIVE",
-          "cmd": "ALL",
-          "roles": [
-            "public"
-          ],
-          "using_required": true,
-          "with_check_required": true,
-          "normalized_using": "current_setting('app.rls_bypass',true)='true'ororganization_id=current_setting('app.current_org_id',true)",
-          "normalized_with_check": "current_setting('app.rls_bypass',true)='true'ororganization_id=current_setting('app.current_org_id',true)",
-          "normalized_using_alt": "organization_id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'",
-          "normalized_with_check_alt": "organization_id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'"
-        }
-      ]
-    },
-    {
-      "schema": "public",
-      "table": "organizations",
-      "source_migration": "0002_phase1_core_tenant_auth",
-      "tenant_column": "id",
-      "rls_enabled": true,
-      "rls_forced": true,
-      "primary_key_columns": [
-        "id"
-      ],
-      "required_columns": [
-        "id"
-      ],
-      "required_indexes": [
-        "ix_organizations_slug",
-        "ix_organizations_status"
-      ],
-      "policies": [
-        {
-          "policyname": "organizations_tenant_isolation",
-          "permissive": "PERMISSIVE",
-          "cmd": "ALL",
-          "roles": [
-            "public"
-          ],
-          "using_required": true,
-          "with_check_required": true,
-          "normalized_using": "current_setting('app.rls_bypass',true)='true'orid=current_setting('app.current_org_id',true)",
-          "normalized_with_check": "current_setting('app.rls_bypass',true)='true'orid=current_setting('app.current_org_id',true)",
-          "normalized_using_alt": "id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'",
-          "normalized_with_check_alt": "id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'"
-        }
-      ]
-    },
-    {
-      "schema": "public",
-      "table": "ticket_assignment_history",
-      "source_migration": "0006_phase5_ticketing_handoff",
-      "tenant_column": "organization_id",
-      "rls_enabled": true,
-      "rls_forced": true,
-      "primary_key_columns": [
-        "id"
-      ],
-      "required_columns": [
-        "id",
-        "organization_id"
-      ],
-      "required_indexes": [
-        "ix_ticket_assign_hist_org_ticket",
-        "ix_ticket_assignment_history_created_at",
-        "ix_ticket_assignment_history_organization_id",
-        "ix_ticket_assignment_history_ticket_id"
-      ],
-      "policies": [
-        {
-          "policyname": "ticket_assignment_history_tenant_isolation",
-          "permissive": "PERMISSIVE",
-          "cmd": "ALL",
-          "roles": [
-            "public"
-          ],
-          "using_required": true,
-          "with_check_required": true,
-          "normalized_using": "current_setting('app.rls_bypass',true)='true'ororganization_id=current_setting('app.current_org_id',true)",
-          "normalized_with_check": "current_setting('app.rls_bypass',true)='true'ororganization_id=current_setting('app.current_org_id',true)",
-          "normalized_using_alt": "organization_id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'",
-          "normalized_with_check_alt": "organization_id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'"
-        }
-      ]
-    },
-    {
-      "schema": "public",
-      "table": "ticket_counters",
-      "source_migration": "0007_phase5_1_ticket_counters",
-      "tenant_column": "organization_id",
-      "rls_enabled": true,
-      "rls_forced": true,
-      "primary_key_columns": [
-        "organization_id"
-      ],
-      "required_columns": [
-        "organization_id"
-      ],
-      "required_indexes": [],
-      "policies": [
-        {
-          "policyname": "ticket_counters_tenant_isolation",
-          "permissive": "PERMISSIVE",
-          "cmd": "ALL",
-          "roles": [
-            "public"
-          ],
-          "using_required": true,
-          "with_check_required": true,
-          "normalized_using": "current_setting('app.rls_bypass',true)='true'ororganization_id=current_setting('app.current_org_id',true)",
-          "normalized_with_check": "current_setting('app.rls_bypass',true)='true'ororganization_id=current_setting('app.current_org_id',true)",
-          "normalized_using_alt": "organization_id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'",
-          "normalized_with_check_alt": "organization_id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'"
-        }
-      ]
-    },
-    {
-      "schema": "public",
-      "table": "ticket_escalations",
-      "source_migration": "0006_phase5_ticketing_handoff",
-      "tenant_column": "organization_id",
-      "rls_enabled": true,
-      "rls_forced": true,
-      "primary_key_columns": [
-        "id"
-      ],
-      "required_columns": [
-        "id",
-        "organization_id"
-      ],
-      "required_indexes": [
-        "ix_ticket_escalations_created_at",
-        "ix_ticket_escalations_org_ticket",
-        "ix_ticket_escalations_organization_id",
-        "ix_ticket_escalations_ticket_id"
-      ],
-      "policies": [
-        {
-          "policyname": "ticket_escalations_tenant_isolation",
-          "permissive": "PERMISSIVE",
-          "cmd": "ALL",
-          "roles": [
-            "public"
-          ],
-          "using_required": true,
-          "with_check_required": true,
-          "normalized_using": "current_setting('app.rls_bypass',true)='true'ororganization_id=current_setting('app.current_org_id',true)",
-          "normalized_with_check": "current_setting('app.rls_bypass',true)='true'ororganization_id=current_setting('app.current_org_id',true)",
-          "normalized_using_alt": "organization_id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'",
-          "normalized_with_check_alt": "organization_id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'"
-        }
-      ]
-    },
-    {
-      "schema": "public",
-      "table": "ticket_messages",
-      "source_migration": "0006_phase5_ticketing_handoff",
-      "tenant_column": "organization_id",
-      "rls_enabled": true,
-      "rls_forced": true,
-      "primary_key_columns": [
-        "id"
-      ],
-      "required_columns": [
-        "id",
-        "organization_id"
-      ],
-      "required_indexes": [
-        "ix_ticket_messages_created_at",
-        "ix_ticket_messages_org_ticket_created",
-        "ix_ticket_messages_organization_id",
-        "ix_ticket_messages_ticket_id"
-      ],
-      "policies": [
-        {
-          "policyname": "ticket_messages_tenant_isolation",
-          "permissive": "PERMISSIVE",
-          "cmd": "ALL",
-          "roles": [
-            "public"
-          ],
-          "using_required": true,
-          "with_check_required": true,
-          "normalized_using": "current_setting('app.rls_bypass',true)='true'ororganization_id=current_setting('app.current_org_id',true)",
-          "normalized_with_check": "current_setting('app.rls_bypass',true)='true'ororganization_id=current_setting('app.current_org_id',true)",
-          "normalized_using_alt": "organization_id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'",
-          "normalized_with_check_alt": "organization_id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'"
-        }
-      ]
-    },
-    {
-      "schema": "public",
-      "table": "tickets",
-      "source_migration": "0006_phase5_ticketing_handoff",
-      "tenant_column": "organization_id",
-      "rls_enabled": true,
-      "rls_forced": true,
-      "primary_key_columns": [
-        "id"
-      ],
-      "required_columns": [
-        "id",
-        "organization_id"
-      ],
-      "required_indexes": [
-        "ix_tickets_agent_execution_id",
-        "ix_tickets_assigned_to_user_id",
-        "ix_tickets_category",
-        "ix_tickets_conversation_id",
-        "ix_tickets_created_at",
-        "ix_tickets_customer_user_id",
-        "ix_tickets_org_assignee",
-        "ix_tickets_org_customer",
-        "ix_tickets_org_status_priority",
-        "ix_tickets_organization_id",
-        "ix_tickets_priority",
-        "ix_tickets_source",
-        "ix_tickets_status"
-      ],
-      "policies": [
-        {
-          "policyname": "tickets_tenant_isolation",
-          "permissive": "PERMISSIVE",
-          "cmd": "ALL",
-          "roles": [
-            "public"
-          ],
-          "using_required": true,
-          "with_check_required": true,
-          "normalized_using": "current_setting('app.rls_bypass',true)='true'ororganization_id=current_setting('app.current_org_id',true)",
-          "normalized_with_check": "current_setting('app.rls_bypass',true)='true'ororganization_id=current_setting('app.current_org_id',true)",
-          "normalized_using_alt": "organization_id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'",
-          "normalized_with_check_alt": "organization_id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'"
-        }
-      ]
-    },
-    {
-      "schema": "public",
-      "table": "webhook_deliveries",
-      "source_migration": "0008_phase6_integrations_events",
-      "tenant_column": "organization_id",
-      "rls_enabled": true,
-      "rls_forced": true,
-      "primary_key_columns": [
-        "id"
-      ],
-      "required_columns": [
-        "id",
-        "organization_id"
-      ],
-      "required_indexes": [
-        "ix_webhook_deliveries_created_at",
-        "ix_webhook_deliveries_due",
-        "ix_webhook_deliveries_integration_id",
-        "ix_webhook_deliveries_org_integration",
-        "ix_webhook_deliveries_organization_id"
-      ],
-      "policies": [
-        {
-          "policyname": "webhook_deliveries_tenant_isolation",
-          "permissive": "PERMISSIVE",
-          "cmd": "ALL",
-          "roles": [
-            "public"
-          ],
-          "using_required": true,
-          "with_check_required": true,
-          "normalized_using": "current_setting('app.rls_bypass',true)='true'ororganization_id=current_setting('app.current_org_id',true)",
-          "normalized_with_check": "current_setting('app.rls_bypass',true)='true'ororganization_id=current_setting('app.current_org_id',true)",
-          "normalized_using_alt": "organization_id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'",
-          "normalized_with_check_alt": "organization_id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'"
-        }
-      ]
-    },
-    {
-      "schema": "public",
-      "table": "webhook_replay_nonces",
-      "source_migration": "0008_phase6_integrations_events",
-      "tenant_column": "organization_id",
-      "rls_enabled": true,
-      "rls_forced": true,
-      "primary_key_columns": [
-        "id"
-      ],
-      "required_columns": [
-        "id",
-        "organization_id"
-      ],
-      "required_indexes": [
-        "ix_webhook_replay_nonces_integration_id",
-        "ix_webhook_replay_nonces_organization_id"
-      ],
-      "policies": [
-        {
-          "policyname": "webhook_replay_nonces_tenant_isolation",
-          "permissive": "PERMISSIVE",
-          "cmd": "ALL",
-          "roles": [
-            "public"
-          ],
-          "using_required": true,
-          "with_check_required": true,
-          "normalized_using": "current_setting('app.rls_bypass',true)='true'ororganization_id=current_setting('app.current_org_id',true)",
-          "normalized_with_check": "current_setting('app.rls_bypass',true)='true'ororganization_id=current_setting('app.current_org_id',true)",
-          "normalized_using_alt": "organization_id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'",
-          "normalized_with_check_alt": "organization_id=current_setting('app.current_org_id',true)orcurrent_setting('app.rls_bypass',true)='true'"
-        }
-      ]
-    }
   ]
 }
