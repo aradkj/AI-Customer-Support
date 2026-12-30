@@ -183,6 +183,7 @@ def build_support_agent_graph(
             items: list[EvidenceItemState] = [
                 {
                     "citation_id": hit.citation.citation_id,
+                    "organization_id": hit.citation.organization_id,
                     "document_id": hit.citation.document_id,
                     "version_id": hit.citation.version_id,
                     "version_number": hit.citation.version_number,
@@ -196,6 +197,7 @@ def build_support_agent_graph(
                     "is_active_version": hit.is_active_version,
                 }
                 for hit in result.items
+                if hit.citation.organization_id == trusted_org_id
             ]
             conflicts = [
                 {
@@ -394,7 +396,11 @@ def build_support_agent_graph(
             }
 
         eligible_items = list(state.get("evidence_items") or [])
-        evidence_by_citation = {str(i["citation_id"]): dict(i) for i in eligible_items}
+        evidence_by_citation = {
+            str(i["citation_id"]): dict(i)
+            for i in eligible_items
+            if i.get("organization_id", trusted_org_id) == trusted_org_id
+        }
         quarantined_ids = {
             str(q["citation_id"])
             for q in (state.get("quarantined_chunks") or [])
@@ -435,6 +441,7 @@ def build_support_agent_graph(
         citations = [
             {
                 "citation_id": item["citation_id"],
+                "organization_id": item.get("organization_id", trusted_org_id),
                 "document_id": item["document_id"],
                 "version_id": item["version_id"],
                 "version_number": item["version_number"],
@@ -446,6 +453,7 @@ def build_support_agent_graph(
             }
             for item in (state.get("evidence_items") or [])
             if item["citation_id"] in ref_set
+            and item.get("organization_id", trusted_org_id) == trusted_org_id
         ]
         handoff = bool(state.get("handoff_recommended"))
         timings, steps = _timed(state, "finalize", t0)

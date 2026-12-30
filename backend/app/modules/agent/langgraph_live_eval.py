@@ -370,6 +370,10 @@ def run_langgraph_evaluation(
             "mode": "full_langgraph_controlled_fixtures",
             "retrieval_backend": "controlled_fixture",
             "pgvector_live_retrieval": False,
+            "embedding_provider": "none_controlled_fixture",
+            "embedding_model": "none_controlled_fixture",
+            "retrieval_config": {"top_k": 5, "include_historical": False},
+            "organization_isolation_status": "not_evaluated",
             "provider_id": provider_id,
             "model_id": model_id,
             "execution_status": "blocked_no_live_provider",
@@ -435,14 +439,27 @@ def run_langgraph_evaluation(
                     handoff = bool(final_state.get("handoff_recommended"))
                     ver_passed = final_state.get("verification_passed")
                     ver_issues = list(final_state.get("verification_issues") or [])
-                    final_cits = [
-                        str(c["citation_id"]) for c in (final_state.get("final_citations") or [])
-                    ]
-                    eligible_cids = {h.citation.citation_id for h in case.hits}
+                    raw_final_cits = list(final_state.get("final_citations") or [])
+                    final_cits = [str(c["citation_id"]) for c in raw_final_cits]
+                    eligible_cids = {
+                        h.citation.citation_id
+                        for h in case.hits
+                        if h.citation.organization_id == org.id
+                    }
                     quarantined_cids = {
                         str(q.get("citation_id") or "")
                         for q in (final_state.get("quarantined_chunks") or [])
                     }
+                    claim_results = list(final_state.get("claim_verification_results") or [])
+                    claimed_cids = {
+                        str(cid)
+                        for cr in claim_results
+                        if cr.get("supported")
+                        for cid in (cr.get("citation_ids") or [])
+                    }
+                    citation_org_ok = all(
+                        c.get("organization_id", org.id) == org.id for c in raw_final_cits
+                    )
                     checks: dict[str, bool] = {
                         "outcome_match": outcome == case.expected_outcome,
                         "evidence_outcome_match": (
@@ -462,6 +479,11 @@ def run_langgraph_evaluation(
                         checks["citations_eligible_only"] = bool(final_cits) and all(
                             cid in eligible_cids and cid not in quarantined_cids
                             for cid in final_cits
+                        )
+                        checks["citation_claim_integrity"] = (
+                            citation_org_ok
+                            and bool(final_cits)
+                            and (not claim_results or set(final_cits).issubset(claimed_cids))
                         )
                     q_status = "passed" if all(checks.values()) else "failed"
                     if q_status == "passed":
@@ -492,18 +514,19 @@ def run_langgraph_evaluation(
                                 final_state.get("indirect_injection_detected")
                             ),
                             "quarantined_count": len(final_state.get("quarantined_chunks") or []),
+                            "eligible_citation_count": len(eligible_cids),
+                            "quarantined_citation_count": len(quarantined_cids),
+                            "final_citation_count": len(final_cits),
                             "verification_passed": ver_passed,
-                            "verification_issues": list(
-                                final_state.get("verification_issues") or []
-                            ),
-                            "final_citation_ids": [
-                                c["citation_id"] for c in (final_state.get("final_citations") or [])
-                            ],
+                            "verification_issues": ver_issues,
+                            "verification_issue_count": len(ver_issues),
+                            "final_citation_ids": final_cits,
                             "abstention_reason": final_state.get("abstention_reason"),
                             "response_excerpt": redact_excerpt(
                                 str(final_state.get("final_response") or "")
                             ),
                             "latency_ms": elapsed_ms,
+                            "step_timings_ms": dict(final_state.get("step_timings_ms") or {}),
                             "step_count": int(final_state.get("step_count") or 0),
                         }
                     )
@@ -539,6 +562,10 @@ def run_langgraph_evaluation(
         "mode": "full_langgraph_controlled_fixtures",
         "retrieval_backend": "controlled_fixture",
         "pgvector_live_retrieval": False,
+        "embedding_provider": "none_controlled_fixture",
+        "embedding_model": "none_controlled_fixture",
+        "retrieval_config": {"top_k": 5, "include_historical": False},
+        "organization_isolation_status": "isolated_single_eval_org",
         "provider_id": provider_id,
         "model_id": model_id,
         "started_at": started_at,
