@@ -19,9 +19,11 @@
 | Deterministic EN/FA agent & safety gates | **PASS** | Phase 4.1.2 + Phase 7.2.3 execution-vs-quality separation (9 EN/FA cases, exit codes `0`–`5`). |
 | Observability (`/health`, `/ready`, `/metrics`) | **PASS** | Bounded-cardinality `MetricsRegistry`; `/ready` returns `503` on dependency loss. |
 | Redis AOF persistence & readiness probe in Compose | **PASS** (static) | Phase 7.3 updated `docker-compose.yml` (`--appendonly yes`, `/api/v1/ready`, `EVENT_BUS_BACKEND`); live container boot still `BLOCKED`. |
-| Live Ollama / cloud LLM semantic quality evaluation | **BLOCKED** | No live LLM provider/credentials available locally or in CI. |
-| Live Docker Compose multi-service runtime stack | **BLOCKED** | Static `docker compose config -q` passes in CI; no local Docker daemon. |
-| Staging/production full DR drill (object storage, KMS, TLS, PITR) | **BLOCKED** | No staging/production environment provisioned. |
+| Live Ollama / cloud LLM semantic quality evaluation | **PARTIAL (FAILED quality gate)** | Executed on local Ollama `0.40.26` (`qwen2.5:7b-instruct`): `9/9` calls succeeded (`execution_status="completed"`, `p50=1218ms`, `p95=35651ms` cold load, `1300` tokens), `evaluation_status="failed"` (exit `4`: `4` passed, `3` failed — EN/FA injection explicit refusal & contradictory-evidence conflict flagging, `2` `manual_review_required`). Cloud providers (`OPENAI`/`ANTHROPIC`/`GEMINI`) & full LangGraph grounded citation eval remain `BLOCKED`. |
+| Live Docker Compose multi-service runtime stack | **BLOCKED** | Static `docker compose config -q` passes in CI; `docker` CLI/daemon missing locally. |
+| Local PostgreSQL 16 + `pgvector` runtime validation | **BLOCKED** | Local `C:\Program Files\PostgreSQL\19\bin` is major version `19` (incompatible with `phase7.2.5-pg16-v1` manifest & no authorized creds); PG 16 verified in CI only. |
+| Live Redis 7 runtime validation (local) | **BLOCKED** | `127.0.0.1:6379` unreachable & no `redis-server`/`redis-cli` locally; verified in CI on `redis:7-alpine`. |
+| Staging/production full DR drill (object storage, KMS, TLS, PITR) | **BLOCKED** | No staging/production environment, KMS, object storage, or reverse proxy CLI/credentials provisioned. |
 
 ## External Pre-Cutover Checklist (Must Execute Before Production)
 1. Provision staging/production PostgreSQL 16 (+ `pgvector`, WAL archiving / PITR) and run `docs/OPERATIONS/webhook-worker-roles.sql`.
