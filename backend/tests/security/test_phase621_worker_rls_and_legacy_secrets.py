@@ -139,6 +139,7 @@ def test_production_encryption_key_policy_rejects_known_defaults_and_bad_keyring
     Settings(
         app_env="production",
         secret_key=strong_secret,
+        database_url="postgresql+psycopg://app_runtime:secret@db.internal:5432/support",
         webhook_encryption_key="K9!mX2vP5qL8nR1wT4yZ7cB0hJ3dF6gA",
         webhook_encryption_key_id="k2",
         webhook_encryption_previous_keys="k1:OldKeyValueAtLeast32CharsLong12345",

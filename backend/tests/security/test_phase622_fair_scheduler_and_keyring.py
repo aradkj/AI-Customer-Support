@@ -83,6 +83,7 @@ def test_keyring_production_validation_enforces_strength_on_all_previous_keys() 
     cfg = Settings(
         app_env="production",
         secret_key=strong_app,
+        database_url="postgresql+psycopg://app_runtime:secret@db.internal:5432/support",
         webhook_encryption_key=strong_k2,
         webhook_encryption_key_id="k2",
         webhook_encryption_previous_keys=f"k1:{strong_k1}",

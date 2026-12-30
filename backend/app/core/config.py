@@ -198,11 +198,12 @@ class Settings(BaseSettings):
             self._validate_production_key_material(self.secret_key, label="SECRET_KEY")
             if self.debug:
                 raise ValueError("DEBUG must be false in production.")
+        self.validate_webhook_encryption_config()
+        if self.is_production:
             if self.database_url.strip().lower().startswith("sqlite"):
                 raise ValueError("DATABASE_URL must use PostgreSQL (not SQLite) in production.")
             if "*" in self.cors_origins:
                 raise ValueError("ALLOWED_ORIGINS must not contain wildcard '*' in production.")
-        self.validate_webhook_encryption_config()
 
 
 @lru_cache
