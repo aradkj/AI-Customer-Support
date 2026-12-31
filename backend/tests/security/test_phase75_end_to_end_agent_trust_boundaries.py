@@ -156,11 +156,11 @@ def test_persistence_citation_sanitizer_drops_foreign_missing_malformed_and_dups
         {"citation_id": "", "organization_id": "org-a"},
         "not-a-dict",
     ]
-    safe = _sanitize_final_citations_for_persistence(raw, "org-a")
-    assert len(safe) == 1
-    assert safe[0]["citation_id"] == "cit-ok"
-    assert safe[0]["organization_id"] == "org-a"
+    # Phase 7.5.1 all-or-nothing policy: mixed valid + invalid MUST return [] atomically.
+    assert _sanitize_final_citations_for_persistence(raw, "org-a") == []
     assert _sanitize_final_citations_for_persistence(None, "org-a") == []
+    all_valid = [{"citation_id": "cit-ok", "organization_id": "org-a", "document_id": "d1"}]
+    assert _sanitize_final_citations_for_persistence(all_valid, "org-a") == all_valid
 
 
 def test_quarantine_metadata_does_not_leak_raw_document_excerpt() -> None:

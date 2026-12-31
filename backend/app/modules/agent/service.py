@@ -22,30 +22,82 @@ from app.modules.providers.router_service import ModelRouterService, get_or_defa
 from app.modules.tickets.service import TicketService, map_agent_outcome_to_handoff_reason
 
 
-def _sanitize_final_citations_for_persistence(
+def _safe_abstention_message(lang: str) -> str:
+    if lang == "fa":
+        return (
+            "در حال حاضر امکان تأیید پاسخ معتبر وجود ندارد. "
+            "این درخواست برای بررسی کارشناس انسانی علامت‌گذاری شد."
+        )
+    return (
+        "I could not verify a reliable answer right now. "
+        "I have flagged this request for human support review."
+    )
+
+
+def _validate_final_citations_atomically(
     raw_citations: object,
     trusted_org_id: str,
-) -> list[dict[str, object]]:
-    """Fail-closed persistence boundary filter for agent final_citations (Phase 7.5)."""
+    *,
+    outcome: str,
+) -> tuple[bool, list[dict[str, object]], list[str]]:
+    """All-or-nothing citation integrity validation at the persistence boundary (Phase 7.5.1).
+
+    For ``outcome == "answered"``:
+    - ``raw_citations`` must be a non-empty list/tuple of valid, unique, same-org dicts.
+    - If ANY entry is invalid, malformed, duplicated, missing ``organization_id``, or foreign,
+      returns ``(False, [], issues)`` so the caller atomically converts the response to safe
+      ``ABSTAINED`` + ``handoff_recommended=True`` instead of persisting a partial answer.
+
+    For non-``answered`` outcomes (clarification, refusal, abstention, handoff):
+    - Legitimately empty/absent citations are accepted as ``(True, [], [])``.
+    - If unexpected citations are supplied, invalid/foreign entries still clear the entire list
+      to ``[]`` without failing the already-safe outcome.
+    """
+    is_grounded_answer = outcome == AgentOutcome.ANSWERED.value
+    if raw_citations is None or (isinstance(raw_citations, (list, tuple)) and not raw_citations):
+        if is_grounded_answer:
+            return False, [], ["missing_final_citations"]
+        return True, [], []
+
     if not isinstance(raw_citations, (list, tuple)):
-        return []
-    safe: list[dict[str, object]] = []
+        return (not is_grounded_answer), [], ["malformed_final_citations"]
+
+    validated: list[dict[str, object]] = []
     seen_cids: set[str] = set()
+    issues: list[str] = []
     for entry in raw_citations:
         if not isinstance(entry, dict):
+            issues.append("malformed_final_citation_entry")
             continue
         cid = entry.get("citation_id")
         org_id = entry.get("organization_id")
         if not isinstance(cid, str) or not cid.strip():
+            issues.append("invalid_final_citation_id")
             continue
         if not isinstance(org_id, str) or not org_id.strip() or org_id != trusted_org_id:
+            issues.append("invalid_final_citation_organization_id")
             continue
         cid_clean = cid.strip()
         if cid_clean in seen_cids:
+            issues.append("duplicate_final_citation_id")
             continue
         seen_cids.add(cid_clean)
-        safe.append(dict(entry))
-    return safe
+        validated.append(dict(entry))
+
+    if issues:
+        return (not is_grounded_answer), [], list(dict.fromkeys(issues))
+    return True, validated, []
+
+
+def _sanitize_final_citations_for_persistence(
+    raw_citations: object,
+    trusted_org_id: str,
+) -> list[dict[str, object]]:
+    """Backward-compatible wrapper returning all-or-nothing validated citations."""
+    ok, citations, _issues = _validate_final_citations_atomically(
+        raw_citations, trusted_org_id, outcome=AgentOutcome.ANSWERED.value
+    )
+    return citations if ok else []
 
 
 class SupportAgentService:
@@ -202,16 +254,40 @@ class SupportAgentService:
         # Re-apply RLS context in case router_service committed usage event.
         apply_db_tenant_context(session, org_id=org_id, bypass_rls=False)
 
-        safe_citations = _sanitize_final_citations_for_persistence(
-            final_state.get("final_citations"), org_id
+        raw_outcome = str(final_state.get("outcome") or "failed")
+        raw_lang = str(final_state.get("language") or "en")
+        atomic_ok, safe_citations, atomic_issues = _validate_final_citations_atomically(
+            final_state.get("final_citations"),
+            org_id,
+            outcome=raw_outcome,
+        )
+        persisted_outcome = raw_outcome if atomic_ok else AgentOutcome.ABSTAINED.value
+        persisted_response = (
+            str(final_state.get("final_response") or "")
+            if atomic_ok
+            else _safe_abstention_message(raw_lang)
+        )
+        persisted_handoff = bool(final_state.get("handoff_recommended")) if atomic_ok else True
+        persisted_handoff_reason = (
+            final_state.get("handoff_reason")
+            if atomic_ok
+            else "response_verification_or_provider_failure"
+        )
+        persisted_abstention_reason = (
+            final_state.get("abstention_reason")
+            if atomic_ok
+            else f"verification_failed: {', '.join(atomic_issues)}"
+        )
+        persisted_verification_issues = list(
+            dict.fromkeys([*(final_state.get("verification_issues") or []), *atomic_issues])
         )
         assistant_msg = ConversationMessage(
             organization_id=org_id,
             conversation_id=conv_id,
             role=MessageRole.ASSISTANT.value,
-            content=str(final_state.get("final_response") or ""),
+            content=persisted_response,
             is_internal=False,
-            language=str(final_state.get("language") or "en"),
+            language=raw_lang,
             citations_json=safe_citations,
         )
         session.add(assistant_msg)
@@ -223,17 +299,17 @@ class SupportAgentService:
             customer_message_id=customer_msg_id,
             assistant_message_id=assistant_msg.id,
             request_id=req_id,
-            outcome=str(final_state.get("outcome") or "failed"),
-            language=str(final_state.get("language") or "en"),
+            outcome=persisted_outcome,
+            language=raw_lang,
             intent=str(final_state.get("intent") or "unknown"),
             intent_confidence=float(final_state.get("intent_confidence") or 0.0),
             risk_decision=str(final_state.get("risk_decision") or "normal"),
             data_classification=final_state.get("data_classification"),
             evidence_outcome=str(final_state.get("evidence_outcome") or "insufficient"),
             prompt_injection_detected=bool(final_state.get("prompt_injection_detected")),
-            handoff_recommended=bool(final_state.get("handoff_recommended")),
-            handoff_reason=final_state.get("handoff_reason"),
-            abstention_reason=final_state.get("abstention_reason"),
+            handoff_recommended=persisted_handoff,
+            handoff_reason=persisted_handoff_reason,
+            abstention_reason=persisted_abstention_reason,
             provider_id=final_state.get("provider_id"),
             model_id=final_state.get("model_id"),
             citations_json=safe_citations,
@@ -244,7 +320,7 @@ class SupportAgentService:
                 "indirect_injection_detected": bool(final_state.get("indirect_injection_detected")),
                 "quarantined_chunks": final_state.get("quarantined_chunks") or [],
                 "claim_verification_results": final_state.get("claim_verification_results") or [],
-                "verification_issues": final_state.get("verification_issues") or [],
+                "verification_issues": persisted_verification_issues,
                 "conflicts": final_state.get("conflicts") or [],
                 "step_timings_ms": final_state.get("step_timings_ms") or {},
             },
@@ -255,10 +331,10 @@ class SupportAgentService:
 
         conv_row = session.get(Conversation, conv_id)
         if conv_row is not None:
-            conv_row.language = str(final_state.get("language") or conv_row.language)
-            if final_state.get("handoff_recommended"):
+            conv_row.language = raw_lang
+            if persisted_handoff:
                 conv_row.handoff_recommended = True
-                conv_row.handoff_reason = final_state.get("handoff_reason")
+                conv_row.handoff_reason = persisted_handoff_reason
                 conv_row.status = ConversationStatus.HANDOFF_REQUESTED.value
 
         self._audit.record(
