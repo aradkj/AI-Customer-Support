@@ -34,26 +34,41 @@ def _safe_abstention_message(lang: str) -> str:
     )
 
 
+_GROUNDED_OUTCOMES: frozenset[str] = frozenset({AgentOutcome.ANSWERED.value})
+_LEGITIMATE_NO_CITATION_OUTCOMES: frozenset[str] = frozenset(
+    {
+        AgentOutcome.CLARIFICATION.value,
+        AgentOutcome.ABSTAINED.value,
+        AgentOutcome.HANDOFF_RECOMMENDED.value,
+        AgentOutcome.REFUSED.value,
+    }
+)
+
+
 def _validate_final_citations_atomically(
     raw_citations: object,
     trusted_org_id: str,
     *,
-    outcome: str,
+    outcome: object,
 ) -> tuple[bool, list[dict[str, object]], list[str]]:
-    """All-or-nothing citation integrity validation at the persistence boundary (Phase 7.5.1).
+    """Strict outcome-allowlist + all-or-nothing citation validation (Phases 7.5.1–7.5.2).
 
-    For ``outcome == "answered"``:
-    - ``raw_citations`` must be a non-empty list/tuple of valid, unique, same-org dicts.
-    - If ANY entry is invalid, malformed, duplicated, missing ``organization_id``, or foreign,
-      returns ``(False, [], issues)`` so the caller atomically converts the response to safe
-      ``ABSTAINED`` + ``handoff_recommended=True`` instead of persisting a partial answer.
-
-    For non-``answered`` outcomes (clarification, refusal, abstention, handoff):
-    - Legitimately empty/absent citations are accepted as ``(True, [], [])``.
-    - If unexpected citations are supplied, invalid/foreign entries still clear the entire list
-      to ``[]`` without failing the already-safe outcome.
+    Outcome classification:
+    - ``answered``: requires a non-empty list/tuple of valid, unique, same-org dicts.
+      Any failure returns ``(False, [], issues)`` so persistence converts to safe
+      ``ABSTAINED`` + ``handoff_recommended=True`` without persisting raw text.
+    - Explicit no-citation allowlist (``clarification``, ``abstained``,
+      ``handoff_recommended``, ``refused``): empty/absent citations accepted.
+      Unexpected invalid/foreign entries clear the list to ``[]``.
+    - Missing, empty, malformed, or unknown outcomes (including ``failed``):
+      ALWAYS fail closed with ``(False, [], ["invalid_or_unknown_outcome"])``.
     """
-    is_grounded_answer = outcome == AgentOutcome.ANSWERED.value
+    if not isinstance(outcome, str) or (
+        outcome not in _GROUNDED_OUTCOMES and outcome not in _LEGITIMATE_NO_CITATION_OUTCOMES
+    ):
+        return False, [], ["invalid_or_unknown_outcome"]
+
+    is_grounded_answer = outcome in _GROUNDED_OUTCOMES
     if raw_citations is None or (isinstance(raw_citations, (list, tuple)) and not raw_citations):
         if is_grounded_answer:
             return False, [], ["missing_final_citations"]
@@ -254,14 +269,18 @@ class SupportAgentService:
         # Re-apply RLS context in case router_service committed usage event.
         apply_db_tenant_context(session, org_id=org_id, bypass_rls=False)
 
-        raw_outcome = str(final_state.get("outcome") or "failed")
+        raw_outcome = final_state.get("outcome")
         raw_lang = str(final_state.get("language") or "en")
         atomic_ok, safe_citations, atomic_issues = _validate_final_citations_atomically(
             final_state.get("final_citations"),
             org_id,
             outcome=raw_outcome,
         )
-        persisted_outcome = raw_outcome if atomic_ok else AgentOutcome.ABSTAINED.value
+        persisted_outcome = (
+            raw_outcome
+            if atomic_ok and isinstance(raw_outcome, str)
+            else AgentOutcome.ABSTAINED.value
+        )
         persisted_response = (
             str(final_state.get("final_response") or "")
             if atomic_ok
