@@ -590,7 +590,7 @@ def run_langgraph_evaluation(
                     quarantined_cids, q_issues = validate_quarantined_chunks(raw_quarantined)
                     ref_issues: list[str] = []
                     clean_refs: list[str] = []
-                    if case.expect_llm_called and "referenced_citation_ids" in final_state:
+                    if case.expect_llm_called:
                         clean_refs, ref_issues = validate_referenced_citation_ids(
                             final_state.get("referenced_citation_ids")
                         )
