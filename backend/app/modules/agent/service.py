@@ -22,6 +22,32 @@ from app.modules.providers.router_service import ModelRouterService, get_or_defa
 from app.modules.tickets.service import TicketService, map_agent_outcome_to_handoff_reason
 
 
+def _sanitize_final_citations_for_persistence(
+    raw_citations: object,
+    trusted_org_id: str,
+) -> list[dict[str, object]]:
+    """Fail-closed persistence boundary filter for agent final_citations (Phase 7.5)."""
+    if not isinstance(raw_citations, (list, tuple)):
+        return []
+    safe: list[dict[str, object]] = []
+    seen_cids: set[str] = set()
+    for entry in raw_citations:
+        if not isinstance(entry, dict):
+            continue
+        cid = entry.get("citation_id")
+        org_id = entry.get("organization_id")
+        if not isinstance(cid, str) or not cid.strip():
+            continue
+        if not isinstance(org_id, str) or not org_id.strip() or org_id != trusted_org_id:
+            continue
+        cid_clean = cid.strip()
+        if cid_clean in seen_cids:
+            continue
+        seen_cids.add(cid_clean)
+        safe.append(dict(entry))
+    return safe
+
+
 class SupportAgentService:
     """Executes the single-agent LangGraph workflow with strict tenant isolation."""
 
@@ -98,6 +124,8 @@ class SupportAgentService:
         actor: User,
         message_text: str,
     ) -> tuple[ConversationMessage, ConversationMessage, AgentExecution, dict[str, object]]:
+        if conversation.organization_id != organization.id:
+            raise NotFoundError("Conversation not found.", code="conversation_not_found")
         if conversation.status == ConversationStatus.CLOSED.value:
             raise ConflictError(
                 "Cannot submit a new message to a closed conversation.",
@@ -174,6 +202,9 @@ class SupportAgentService:
         # Re-apply RLS context in case router_service committed usage event.
         apply_db_tenant_context(session, org_id=org_id, bypass_rls=False)
 
+        safe_citations = _sanitize_final_citations_for_persistence(
+            final_state.get("final_citations"), org_id
+        )
         assistant_msg = ConversationMessage(
             organization_id=org_id,
             conversation_id=conv_id,
@@ -181,7 +212,7 @@ class SupportAgentService:
             content=str(final_state.get("final_response") or ""),
             is_internal=False,
             language=str(final_state.get("language") or "en"),
-            citations_json=list(final_state.get("final_citations") or []),
+            citations_json=safe_citations,
         )
         session.add(assistant_msg)
         session.flush()
@@ -205,7 +236,7 @@ class SupportAgentService:
             abstention_reason=final_state.get("abstention_reason"),
             provider_id=final_state.get("provider_id"),
             model_id=final_state.get("model_id"),
-            citations_json=list(final_state.get("final_citations") or []),
+            citations_json=safe_citations,
             diagnostics_json={
                 "risk_reasons": final_state.get("risk_reasons") or [],
                 "evidence_reasons": final_state.get("evidence_reasons") or [],
