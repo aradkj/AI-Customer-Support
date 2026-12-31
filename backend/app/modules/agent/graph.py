@@ -399,8 +399,7 @@ def build_support_agent_graph(
         evidence_by_citation = {
             str(i["citation_id"]): dict(i)
             for i in eligible_items
-            if isinstance(i.get("organization_id"), str)
-            and i["organization_id"] == trusted_org_id
+            if isinstance(i.get("organization_id"), str) and i["organization_id"] == trusted_org_id
         }
         quarantined_ids = {
             str(q["citation_id"])
