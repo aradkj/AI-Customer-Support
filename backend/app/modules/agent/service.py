@@ -22,6 +22,20 @@ from app.modules.providers.router_service import ModelRouterService, get_or_defa
 from app.modules.tickets.service import TicketService, map_agent_outcome_to_handoff_reason
 
 
+def _safe_str_list(raw: object) -> list[str]:
+    if not isinstance(raw, (list, tuple)):
+        return []
+    return [str(item) for item in raw if isinstance(item, str) and item.strip()]
+
+
+def _safe_list(raw: object) -> list[object]:
+    return list(raw) if isinstance(raw, (list, tuple)) else []
+
+
+def _safe_dict(raw: object) -> dict[str, object]:
+    return dict(raw) if isinstance(raw, dict) else {}
+
+
 def _safe_abstention_message(lang: str) -> str:
     if lang == "fa":
         return (
@@ -271,11 +285,22 @@ class SupportAgentService:
 
         raw_outcome = final_state.get("outcome")
         raw_lang = str(final_state.get("language") or "en")
+        raw_ver_issues = _safe_str_list(final_state.get("verification_issues"))
         atomic_ok, safe_citations, atomic_issues = _validate_final_citations_atomically(
             final_state.get("final_citations"),
             org_id,
             outcome=raw_outcome,
         )
+        # Phase 7.5.3: An ANSWERED outcome must never coexist with failed verification.
+        if raw_outcome == AgentOutcome.ANSWERED.value and atomic_ok:
+            if final_state.get("verification_passed") is False:
+                atomic_ok = False
+                safe_citations = []
+                atomic_issues = [*atomic_issues, "verification_failed_flag"]
+            if raw_ver_issues:
+                atomic_ok = False
+                safe_citations = []
+                atomic_issues = [*atomic_issues, "verification_issues_present"]
         persisted_outcome = (
             raw_outcome
             if atomic_ok and isinstance(raw_outcome, str)
@@ -286,9 +311,20 @@ class SupportAgentService:
             if atomic_ok
             else _safe_abstention_message(raw_lang)
         )
-        persisted_handoff = bool(final_state.get("handoff_recommended")) if atomic_ok else True
+        # Phase 7.5.3: Keep handoff_recommended consistent with HANDOFF_RECOMMENDED outcome.
+        persisted_handoff = (
+            (
+                bool(final_state.get("handoff_recommended"))
+                or persisted_outcome == AgentOutcome.HANDOFF_RECOMMENDED.value
+            )
+            if atomic_ok
+            else True
+        )
         persisted_handoff_reason = (
-            final_state.get("handoff_reason")
+            (
+                final_state.get("handoff_reason")
+                or ("handoff_recommended" if persisted_handoff else None)
+            )
             if atomic_ok
             else "response_verification_or_provider_failure"
         )
@@ -297,9 +333,7 @@ class SupportAgentService:
             if atomic_ok
             else f"verification_failed: {', '.join(atomic_issues)}"
         )
-        persisted_verification_issues = list(
-            dict.fromkeys([*(final_state.get("verification_issues") or []), *atomic_issues])
-        )
+        persisted_verification_issues = list(dict.fromkeys([*raw_ver_issues, *atomic_issues]))
         assistant_msg = ConversationMessage(
             organization_id=org_id,
             conversation_id=conv_id,
@@ -333,15 +367,17 @@ class SupportAgentService:
             model_id=final_state.get("model_id"),
             citations_json=safe_citations,
             diagnostics_json={
-                "risk_reasons": final_state.get("risk_reasons") or [],
-                "evidence_reasons": final_state.get("evidence_reasons") or [],
+                "risk_reasons": _safe_str_list(final_state.get("risk_reasons")),
+                "evidence_reasons": _safe_str_list(final_state.get("evidence_reasons")),
                 "retrieved_evidence_count": int(final_state.get("retrieved_evidence_count") or 0),
                 "indirect_injection_detected": bool(final_state.get("indirect_injection_detected")),
-                "quarantined_chunks": final_state.get("quarantined_chunks") or [],
-                "claim_verification_results": final_state.get("claim_verification_results") or [],
+                "quarantined_chunks": _safe_list(final_state.get("quarantined_chunks")),
+                "claim_verification_results": _safe_list(
+                    final_state.get("claim_verification_results")
+                ),
                 "verification_issues": persisted_verification_issues,
-                "conflicts": final_state.get("conflicts") or [],
-                "step_timings_ms": final_state.get("step_timings_ms") or {},
+                "conflicts": _safe_list(final_state.get("conflicts")),
+                "step_timings_ms": _safe_dict(final_state.get("step_timings_ms")),
             },
             total_latency_ms=total_latency_ms,
             step_count=int(final_state.get("step_count") or 0),
