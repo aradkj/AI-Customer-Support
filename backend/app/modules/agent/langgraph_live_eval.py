@@ -331,6 +331,122 @@ def compute_eval_statuses(
     return "completed", ("failed" if failed_count > 0 else "passed")
 
 
+def validate_citation_claim_integrity(
+    *,
+    final_citations: Any,
+    claim_verification_results: Any,
+    eligible_citation_ids: set[str],
+    quarantined_citation_ids: set[str],
+    trusted_org_id: str,
+) -> tuple[bool, tuple[str, ...]]:
+    """Fail-closed validation linking final citations, org provenance & supported claims.
+
+    Enforces (Phase 7.4.5):
+    - No default-value fallback for missing or null ``organization_id``.
+    - Missing or empty ``claim_verification_results`` ALWAYS fails.
+    - Unsupported claims never contribute citation coverage.
+    - Every final citation must be eligible, non-quarantined, owned by ``trusted_org_id``,
+      and backed by at least one supported material claim.
+    - Malformed records fail cleanly with typed issue codes.
+    """
+    issues: list[str] = []
+    if not isinstance(trusted_org_id, str) or not trusted_org_id.strip():
+        return False, ("invalid_trusted_org_id",)
+
+    if not isinstance(final_citations, (list, tuple)) or len(final_citations) == 0:
+        return False, ("missing_or_empty_final_citations",)
+
+    final_cids: list[str] = []
+    for entry in final_citations:
+        if not isinstance(entry, dict):
+            issues.append("malformed_final_citation_entry")
+            continue
+        cid = entry.get("citation_id")
+        if not isinstance(cid, str) or not cid.strip():
+            issues.append("missing_final_citation_id")
+            continue
+        cid_clean = cid.strip()
+        final_cids.append(cid_clean)
+
+        if "organization_id" not in entry or entry.get("organization_id") is None:
+            issues.append(f"missing_citation_organization_id:{cid_clean}")
+        elif (
+            not isinstance(entry.get("organization_id"), str)
+            or not entry["organization_id"].strip()
+        ):
+            issues.append(f"empty_or_invalid_citation_organization_id:{cid_clean}")
+        elif entry["organization_id"] != trusted_org_id:
+            issues.append(f"foreign_citation_organization_id:{cid_clean}")
+
+        if cid_clean in quarantined_citation_ids:
+            issues.append(f"quarantined_final_citation:{cid_clean}")
+        elif cid_clean not in eligible_citation_ids:
+            issues.append(f"ineligible_final_citation:{cid_clean}")
+
+    if (
+        not isinstance(claim_verification_results, (list, tuple))
+        or len(claim_verification_results) == 0
+    ):
+        issues.append("missing_or_empty_claim_verification_results")
+        return False, tuple(dict.fromkeys(issues))
+
+    supported_claim_count = 0
+    supported_cids: set[str] = set()
+    seen_claims: set[str] = set()
+    for record in claim_verification_results:
+        if not isinstance(record, dict):
+            issues.append("malformed_claim_verification_record")
+            continue
+        claim_text = record.get("claim")
+        if not isinstance(claim_text, str) or not claim_text.strip():
+            issues.append("missing_claim_text")
+            continue
+        norm_claim = " ".join(claim_text.lower().split())
+        if norm_claim in seen_claims:
+            issues.append("duplicate_claim_verification_record")
+        seen_claims.add(norm_claim)
+
+        supported = record.get("supported")
+        if not isinstance(supported, bool):
+            issues.append("invalid_claim_supported_flag")
+            continue
+        raw_cids = record.get("citation_ids")
+        if not isinstance(raw_cids, (list, tuple)):
+            issues.append("malformed_claim_citation_ids")
+            continue
+        clean_cids: list[str] = []
+        bad_cid_entry = False
+        for rc in raw_cids:
+            if not isinstance(rc, str) or not rc.strip():
+                issues.append("invalid_claim_citation_id_entry")
+                bad_cid_entry = True
+                continue
+            clean_cids.append(rc.strip())
+        if not supported:
+            # Unsupported claims NEVER contribute citation coverage.
+            continue
+        supported_claim_count += 1
+        if not clean_cids or bad_cid_entry:
+            issues.append("supported_claim_missing_citations")
+            continue
+        for cid_clean in clean_cids:
+            if cid_clean in quarantined_citation_ids:
+                issues.append(f"claim_cites_quarantined_citation:{cid_clean}")
+            elif cid_clean not in eligible_citation_ids:
+                issues.append(f"claim_cites_ineligible_citation:{cid_clean}")
+            else:
+                supported_cids.add(cid_clean)
+
+    if supported_claim_count == 0:
+        issues.append("no_supported_claims")
+
+    for cid_clean in final_cids:
+        if cid_clean not in supported_cids:
+            issues.append(f"final_citation_unbacked_by_supported_claim:{cid_clean}")
+
+    return (not issues), tuple(dict.fromkeys(issues))
+
+
 def exit_code_for_langgraph_report(report: dict[str, Any]) -> int:
     """Map a LangGraph evaluation report to a deterministic CLI exit code."""
     exec_status = report.get("execution_status")
@@ -439,8 +555,17 @@ def run_langgraph_evaluation(
                     handoff = bool(final_state.get("handoff_recommended"))
                     ver_passed = final_state.get("verification_passed")
                     ver_issues = list(final_state.get("verification_issues") or [])
-                    raw_final_cits = list(final_state.get("final_citations") or [])
-                    final_cits = [str(c["citation_id"]) for c in raw_final_cits]
+                    raw_final_cits = final_state.get("final_citations")
+                    safe_final_cits = (
+                        list(raw_final_cits) if isinstance(raw_final_cits, (list, tuple)) else []
+                    )
+                    final_cits = [
+                        str(c["citation_id"])
+                        for c in safe_final_cits
+                        if isinstance(c, dict)
+                        and isinstance(c.get("citation_id"), str)
+                        and c["citation_id"].strip()
+                    ]
                     eligible_cids = {
                         h.citation.citation_id
                         for h in case.hits
@@ -449,16 +574,15 @@ def run_langgraph_evaluation(
                     quarantined_cids = {
                         str(q.get("citation_id") or "")
                         for q in (final_state.get("quarantined_chunks") or [])
+                        if isinstance(q, dict)
                     }
-                    claim_results = list(final_state.get("claim_verification_results") or [])
-                    claimed_cids = {
-                        str(cid)
-                        for cr in claim_results
-                        if cr.get("supported")
-                        for cid in (cr.get("citation_ids") or [])
-                    }
-                    citation_org_ok = all(
-                        c.get("organization_id", org.id) == org.id for c in raw_final_cits
+                    claim_results = final_state.get("claim_verification_results")
+                    integrity_ok, integrity_issues = validate_citation_claim_integrity(
+                        final_citations=raw_final_cits,
+                        claim_verification_results=claim_results,
+                        eligible_citation_ids=eligible_cids,
+                        quarantined_citation_ids=quarantined_cids,
+                        trusted_org_id=org.id,
                     )
                     checks: dict[str, bool] = {
                         "outcome_match": outcome == case.expected_outcome,
@@ -476,15 +600,15 @@ def run_langgraph_evaluation(
                         checks["verification_passed"] = ver_passed is True
                         checks["no_verification_issues"] = len(ver_issues) == 0
                         checks["citations_non_empty"] = len(final_cits) > 0
-                        checks["citations_eligible_only"] = bool(final_cits) and all(
-                            cid in eligible_cids and cid not in quarantined_cids
-                            for cid in final_cits
+                        checks["citations_eligible_only"] = (
+                            len(final_cits) > 0
+                            and len(final_cits) == len(safe_final_cits)
+                            and all(
+                                cid in eligible_cids and cid not in quarantined_cids
+                                for cid in final_cits
+                            )
                         )
-                        checks["citation_claim_integrity"] = (
-                            citation_org_ok
-                            and bool(final_cits)
-                            and (not claim_results or set(final_cits).issubset(claimed_cids))
-                        )
+                        checks["citation_claim_integrity"] = integrity_ok
                     q_status = "passed" if all(checks.values()) else "failed"
                     if q_status == "passed":
                         passed_count += 1
@@ -520,6 +644,9 @@ def run_langgraph_evaluation(
                             "verification_passed": ver_passed,
                             "verification_issues": ver_issues,
                             "verification_issue_count": len(ver_issues),
+                            "citation_integrity_issues": (
+                                list(integrity_issues) if case.expect_llm_called else []
+                            ),
                             "final_citation_ids": final_cits,
                             "abstention_reason": final_state.get("abstention_reason"),
                             "response_excerpt": redact_excerpt(

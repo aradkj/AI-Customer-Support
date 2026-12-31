@@ -399,7 +399,8 @@ def build_support_agent_graph(
         evidence_by_citation = {
             str(i["citation_id"]): dict(i)
             for i in eligible_items
-            if i.get("organization_id", trusted_org_id) == trusted_org_id
+            if isinstance(i.get("organization_id"), str)
+            and i["organization_id"] == trusted_org_id
         }
         quarantined_ids = {
             str(q["citation_id"])
@@ -441,7 +442,7 @@ def build_support_agent_graph(
         citations = [
             {
                 "citation_id": item["citation_id"],
-                "organization_id": item.get("organization_id", trusted_org_id),
+                "organization_id": item["organization_id"],
                 "document_id": item["document_id"],
                 "version_id": item["version_id"],
                 "version_number": item["version_number"],
@@ -453,7 +454,8 @@ def build_support_agent_graph(
             }
             for item in (state.get("evidence_items") or [])
             if item["citation_id"] in ref_set
-            and item.get("organization_id", trusted_org_id) == trusted_org_id
+            and isinstance(item.get("organization_id"), str)
+            and item["organization_id"] == trusted_org_id
         ]
         handoff = bool(state.get("handoff_recommended"))
         timings, steps = _timed(state, "finalize", t0)

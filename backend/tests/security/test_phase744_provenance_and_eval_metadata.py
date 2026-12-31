@@ -271,7 +271,11 @@ def test_eval_report_exposes_phase744_metadata_and_checks_citation_claim_integri
                 ],
                 "quarantined_chunks": [],
                 "claim_verification_results": [
-                    {"supported": True, "citation_ids": ["cit-refund-30"]}
+                    {
+                        "claim": "Customers may request a full refund within 30 days of purchase.",
+                        "supported": True,
+                        "citation_ids": ["cit-refund-30"],
+                    }
                 ],
                 "final_response": "Customers may request a full refund within 30 days of purchase.",
                 "step_timings_ms": {"retrieve": 1.2, "generate": 4.5, "verify": 0.4},
