@@ -28,6 +28,64 @@ def _timed(state: AgentState, node_name: str, start: float) -> tuple[dict[str, f
     return timings, int(state.get("step_count") or 0) + 1
 
 
+def _canonical_evidence_map(
+    raw_items: Any,
+    trusted_org_id: str,
+) -> tuple[dict[str, dict[str, Any]], list[str]]:
+    """Build a canonical citation_id -> evidence dict while failing closed on anomalies.
+
+    Rejects non-list containers, non-dict entries, missing/invalid citation_id,
+    missing/empty/foreign organization_id, and ambiguous duplicate citation_id entries.
+    """
+    issues: list[str] = []
+    if not isinstance(raw_items, (list, tuple)):
+        return {}, ["malformed_evidence_items"]
+
+    seen_ids: set[str] = set()
+    ambiguous_ids: set[str] = set()
+    mapping: dict[str, dict[str, Any]] = {}
+
+    for item in raw_items:
+        if not isinstance(item, dict):
+            issues.append("malformed_evidence_entry")
+            continue
+        cid = item.get("citation_id")
+        if not isinstance(cid, str) or not cid.strip():
+            issues.append("missing_or_invalid_citation_id")
+            continue
+        cid_clean = cid.strip()
+        org_id = item.get("organization_id")
+        if not isinstance(org_id, str) or not org_id.strip() or org_id != trusted_org_id:
+            issues.append("invalid_evidence_organization_id")
+            continue
+        if cid_clean in seen_ids:
+            ambiguous_ids.add(cid_clean)
+            issues.append("duplicate_evidence_citation_id")
+            mapping.pop(cid_clean, None)
+            continue
+        seen_ids.add(cid_clean)
+        mapping[cid_clean] = dict(item)
+
+    if ambiguous_ids:
+        for amb in ambiguous_ids:
+            mapping.pop(amb, None)
+    return mapping, list(dict.fromkeys(issues))
+
+
+def _extract_quarantined_ids(raw_quarantined: Any) -> set[str]:
+    """Safely extract non-empty citation_id strings from quarantined_chunks."""
+    if not isinstance(raw_quarantined, (list, tuple)):
+        return set()
+    ids: set[str] = set()
+    for entry in raw_quarantined:
+        if not isinstance(entry, dict):
+            continue
+        cid = entry.get("citation_id")
+        if isinstance(cid, str) and cid.strip():
+            ids.add(cid.strip())
+    return ids
+
+
 def _localized(lang: str, en: str, fa: str) -> str:
     return fa if lang == "fa" else en
 
@@ -180,25 +238,41 @@ def build_support_agent_graph(
                 top_k=top_k,
                 include_historical=include_historical,
             )
-            items: list[EvidenceItemState] = [
-                {
-                    "citation_id": hit.citation.citation_id,
-                    "organization_id": hit.citation.organization_id,
-                    "document_id": hit.citation.document_id,
-                    "version_id": hit.citation.version_id,
-                    "version_number": hit.citation.version_number,
-                    "chunk_id": hit.citation.chunk_id,
-                    "display_name": hit.citation.display_name,
-                    "page_number": hit.citation.page_number,
-                    "heading_path": list(hit.citation.heading_path),
-                    "content_checksum": hit.citation.content_checksum,
-                    "excerpt": hit.content[:max_excerpt_chars],
-                    "rerank_score": hit.rerank_score,
-                    "is_active_version": hit.is_active_version,
-                }
-                for hit in result.items
-                if hit.citation.organization_id == trusted_org_id
-            ]
+            items: list[EvidenceItemState] = []
+            seen_cids: set[str] = set()
+            boundary_reasons: list[str] = []
+            for hit in result.items:
+                cid = getattr(hit.citation, "citation_id", None)
+                hit_org = getattr(hit.citation, "organization_id", None)
+                if not isinstance(cid, str) or not cid.strip():
+                    boundary_reasons.append("dropped_invalid_citation_id")
+                    continue
+                if not isinstance(hit_org, str) or not hit_org.strip() or hit_org != trusted_org_id:
+                    boundary_reasons.append("dropped_invalid_organization_id")
+                    continue
+                cid_clean = cid.strip()
+                if cid_clean in seen_cids:
+                    boundary_reasons.append("dropped_duplicate_citation_id")
+                    items = [existing for existing in items if existing["citation_id"] != cid_clean]
+                    continue
+                seen_cids.add(cid_clean)
+                items.append(
+                    {
+                        "citation_id": cid_clean,
+                        "organization_id": hit_org,
+                        "document_id": hit.citation.document_id,
+                        "version_id": hit.citation.version_id,
+                        "version_number": hit.citation.version_number,
+                        "chunk_id": hit.citation.chunk_id,
+                        "display_name": hit.citation.display_name,
+                        "page_number": hit.citation.page_number,
+                        "heading_path": list(hit.citation.heading_path),
+                        "content_checksum": hit.citation.content_checksum,
+                        "excerpt": hit.content[:max_excerpt_chars],
+                        "rerank_score": hit.rerank_score,
+                        "is_active_version": hit.is_active_version,
+                    }
+                )
             conflicts = [
                 {
                     "attribute": c.attribute,
@@ -209,17 +283,16 @@ def build_support_agent_graph(
                 for c in result.diagnostics.conflicts
             ]
             timings, steps = _timed(state, "retrieve", t0)
+            ev_reasons = list(dict.fromkeys(boundary_reasons))
+            if result.diagnostics.insufficient_reason:
+                ev_reasons.insert(0, result.diagnostics.insufficient_reason)
             return {
                 "evidence_items": items,
                 "retrieved_evidence_count": len(items),
-                "retrieval_is_sufficient": bool(result.diagnostics.is_sufficient),
+                "retrieval_is_sufficient": bool(result.diagnostics.is_sufficient) and bool(items),
                 "conflicts": conflicts,
                 "retrieval_error": None,
-                "evidence_reasons": (
-                    [result.diagnostics.insufficient_reason]
-                    if result.diagnostics.insufficient_reason
-                    else []
-                ),
+                "evidence_reasons": ev_reasons,
                 "step_timings_ms": timings,
                 "step_count": steps,
             }
@@ -237,7 +310,8 @@ def build_support_agent_graph(
 
     def evaluate_evidence(state: AgentState) -> dict[str, Any]:
         t0 = time.perf_counter()
-        items = list(state.get("evidence_items") or [])
+        raw_items = state.get("evidence_items")
+        items = [i for i in raw_items if isinstance(i, dict)] if isinstance(raw_items, list) else []
         conflicts = list(state.get("conflicts") or [])
         has_outdated = any(not item.get("is_active_version", True) for item in items)
         # Use typed retrieval sufficiency boolean instead of brittle substring matching.
@@ -395,17 +469,18 @@ def build_support_agent_graph(
                 "step_count": steps,
             }
 
-        eligible_items = list(state.get("evidence_items") or [])
-        evidence_by_citation = {
-            str(i["citation_id"]): dict(i)
-            for i in eligible_items
-            if isinstance(i.get("organization_id"), str) and i["organization_id"] == trusted_org_id
-        }
-        quarantined_ids = {
-            str(q["citation_id"])
-            for q in (state.get("quarantined_chunks") or [])
-            if q.get("citation_id")
-        }
+        evidence_by_citation, ev_issues = _canonical_evidence_map(
+            state.get("evidence_items"), trusted_org_id
+        )
+        quarantined_ids = _extract_quarantined_ids(state.get("quarantined_chunks"))
+        if ev_issues:
+            timings, steps = _timed(state, "verify", t0)
+            return {
+                "verification_passed": False,
+                "verification_issues": ev_issues,
+                "step_timings_ms": timings,
+                "step_count": steps,
+            }
         available_ids = set(evidence_by_citation.keys())
         ver = verify_generated_response(
             response_text=str(state.get("response_draft") or ""),
@@ -437,7 +512,17 @@ def build_support_agent_graph(
 
     def finalize_node(state: AgentState) -> dict[str, Any]:
         t0 = time.perf_counter()
-        ref_set = set(state.get("referenced_citation_ids") or [])
+        lang = str(state.get("language") or "en")
+        raw_refs = state.get("referenced_citation_ids")
+        ref_set = (
+            {r.strip() for r in raw_refs if isinstance(r, str) and r.strip()}
+            if isinstance(raw_refs, (list, tuple))
+            else set()
+        )
+        evidence_map, ev_issues = _canonical_evidence_map(
+            state.get("evidence_items"), trusted_org_id
+        )
+        quarantined_ids = _extract_quarantined_ids(state.get("quarantined_chunks"))
         citations = [
             {
                 "citation_id": item["citation_id"],
@@ -451,11 +536,29 @@ def build_support_agent_graph(
                 "heading_path": item["heading_path"],
                 "content_checksum": item["content_checksum"],
             }
-            for item in (state.get("evidence_items") or [])
-            if item["citation_id"] in ref_set
-            and isinstance(item.get("organization_id"), str)
-            and item["organization_id"] == trusted_org_id
+            for cid, item in evidence_map.items()
+            if cid in ref_set and cid not in quarantined_ids
         ]
+        if ev_issues or not citations:
+            reasons = ev_issues or ["missing_final_citations"]
+            msg = _localized(
+                lang,
+                "I could not verify a reliable answer right now. "
+                "I have flagged this request for human support review.",
+                "در حال حاضر امکان تأیید پاسخ معتبر وجود ندارد. "
+                "این درخواست برای بررسی کارشناس انسانی علامت‌گذاری شد.",
+            )
+            timings, steps = _timed(state, "finalize", t0)
+            return {
+                "outcome": AgentOutcome.ABSTAINED.value,
+                "final_response": msg,
+                "final_citations": [],
+                "abstention_reason": f"verification_failed: {', '.join(reasons)}",
+                "handoff_recommended": True,
+                "handoff_reason": "response_verification_or_provider_failure",
+                "step_timings_ms": timings,
+                "step_count": steps,
+            }
         handoff = bool(state.get("handoff_recommended"))
         timings, steps = _timed(state, "finalize", t0)
         return {

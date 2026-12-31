@@ -357,6 +357,7 @@ def validate_citation_claim_integrity(
         return False, ("missing_or_empty_final_citations",)
 
     final_cids: list[str] = []
+    seen_final_cids: set[str] = set()
     for entry in final_citations:
         if not isinstance(entry, dict):
             issues.append("malformed_final_citation_entry")
@@ -366,6 +367,9 @@ def validate_citation_claim_integrity(
             issues.append("missing_final_citation_id")
             continue
         cid_clean = cid.strip()
+        if cid_clean in seen_final_cids:
+            issues.append(f"duplicate_final_citation_id:{cid_clean}")
+        seen_final_cids.add(cid_clean)
         final_cids.append(cid_clean)
 
         if "organization_id" not in entry or entry.get("organization_id") is None:
@@ -415,13 +419,20 @@ def validate_citation_claim_integrity(
             issues.append("malformed_claim_citation_ids")
             continue
         clean_cids: list[str] = []
+        seen_claim_cids: set[str] = set()
         bad_cid_entry = False
         for rc in raw_cids:
             if not isinstance(rc, str) or not rc.strip():
                 issues.append("invalid_claim_citation_id_entry")
                 bad_cid_entry = True
                 continue
-            clean_cids.append(rc.strip())
+            rc_clean = rc.strip()
+            if rc_clean in seen_claim_cids:
+                issues.append(f"duplicate_claim_citation_id:{rc_clean}")
+                bad_cid_entry = True
+                continue
+            seen_claim_cids.add(rc_clean)
+            clean_cids.append(rc_clean)
         if not supported:
             # Unsupported claims NEVER contribute citation coverage.
             continue

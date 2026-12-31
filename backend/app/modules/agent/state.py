@@ -4,12 +4,12 @@ Contains NO credentials, API keys, or unrestricted customer secrets.
 Stores bounded excerpts and stable citation references rather than full documents.
 """
 
-from typing import Any, NotRequired, TypedDict
+from typing import Any, TypedDict
 
 
 class EvidenceItemState(TypedDict):
     citation_id: str
-    organization_id: NotRequired[str]
+    organization_id: str
     document_id: str
     version_id: str
     version_number: int
