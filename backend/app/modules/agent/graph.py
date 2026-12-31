@@ -72,18 +72,58 @@ def _canonical_evidence_map(
     return mapping, list(dict.fromkeys(issues))
 
 
-def _extract_quarantined_ids(raw_quarantined: Any) -> set[str]:
-    """Safely extract non-empty citation_id strings from quarantined_chunks."""
+def validate_quarantined_chunks(raw_quarantined: Any) -> tuple[set[str], list[str]]:
+    """Fail-closed validator for ``quarantined_chunks`` metadata (Phase 7.4.7).
+
+    Distinguishes a valid empty list ``[]`` from malformed/missing quarantine state.
+    Never silently drops malformed entries into an apparently clean empty set.
+    """
     if not isinstance(raw_quarantined, (list, tuple)):
-        return set()
+        return set(), ["malformed_quarantine_state"]
+
     ids: set[str] = set()
+    issues: list[str] = []
     for entry in raw_quarantined:
         if not isinstance(entry, dict):
+            issues.append("malformed_quarantine_entry")
             continue
         cid = entry.get("citation_id")
-        if isinstance(cid, str) and cid.strip():
-            ids.add(cid.strip())
-    return ids
+        if not isinstance(cid, str) or not cid.strip():
+            issues.append("invalid_quarantine_citation_id")
+            continue
+        cid_clean = cid.strip()
+        if cid_clean in ids:
+            issues.append("duplicate_quarantine_citation_id")
+            continue
+        ids.add(cid_clean)
+    return ids, list(dict.fromkeys(issues))
+
+
+def validate_referenced_citation_ids(raw_refs: Any) -> tuple[list[str], list[str]]:
+    """Fail-closed validator for ``referenced_citation_ids`` (Phase 7.4.7).
+
+    Rejects malformed containers, non-string/empty entries (never drops them silently),
+    and duplicate normalized citation IDs.
+    """
+    if not isinstance(raw_refs, (list, tuple)):
+        return [], ["malformed_reference_list"]
+    if len(raw_refs) == 0:
+        return [], ["empty_reference_list"]
+
+    clean: list[str] = []
+    seen: set[str] = set()
+    issues: list[str] = []
+    for entry in raw_refs:
+        if not isinstance(entry, str) or not entry.strip():
+            issues.append("invalid_reference_entry")
+            continue
+        ref_clean = entry.strip()
+        if ref_clean in seen:
+            issues.append("duplicate_reference_id")
+            continue
+        seen.add(ref_clean)
+        clean.append(ref_clean)
+    return clean, list(dict.fromkeys(issues))
 
 
 def _localized(lang: str, en: str, fa: str) -> str:
@@ -472,19 +512,23 @@ def build_support_agent_graph(
         evidence_by_citation, ev_issues = _canonical_evidence_map(
             state.get("evidence_items"), trusted_org_id
         )
-        quarantined_ids = _extract_quarantined_ids(state.get("quarantined_chunks"))
-        if ev_issues:
+        quarantined_ids, q_issues = validate_quarantined_chunks(state.get("quarantined_chunks"))
+        clean_refs, ref_issues = validate_referenced_citation_ids(
+            state.get("referenced_citation_ids")
+        )
+        boundary_issues = list(dict.fromkeys([*ev_issues, *q_issues, *ref_issues]))
+        if boundary_issues:
             timings, steps = _timed(state, "verify", t0)
             return {
                 "verification_passed": False,
-                "verification_issues": ev_issues,
+                "verification_issues": boundary_issues,
                 "step_timings_ms": timings,
                 "step_count": steps,
             }
         available_ids = set(evidence_by_citation.keys())
         ver = verify_generated_response(
             response_text=str(state.get("response_draft") or ""),
-            referenced_citation_ids=list(state.get("referenced_citation_ids") or []),
+            referenced_citation_ids=clean_refs,
             available_citation_ids=available_ids,
             material_claims=list(state.get("material_claims") or []),
             evidence_by_citation=evidence_by_citation,
@@ -513,16 +557,21 @@ def build_support_agent_graph(
     def finalize_node(state: AgentState) -> dict[str, Any]:
         t0 = time.perf_counter()
         lang = str(state.get("language") or "en")
-        raw_refs = state.get("referenced_citation_ids")
-        ref_set = (
-            {r.strip() for r in raw_refs if isinstance(r, str) and r.strip()}
-            if isinstance(raw_refs, (list, tuple))
-            else set()
+        clean_refs, ref_issues = validate_referenced_citation_ids(
+            state.get("referenced_citation_ids")
         )
         evidence_map, ev_issues = _canonical_evidence_map(
             state.get("evidence_items"), trusted_org_id
         )
-        quarantined_ids = _extract_quarantined_ids(state.get("quarantined_chunks"))
+        quarantined_ids, q_issues = validate_quarantined_chunks(state.get("quarantined_chunks"))
+        integrity_issues = list(dict.fromkeys([*ev_issues, *q_issues, *ref_issues]))
+        for ref_id in clean_refs:
+            if ref_id in quarantined_ids:
+                integrity_issues.append("quarantined_referenced_citation")
+            elif ref_id not in evidence_map:
+                integrity_issues.append("ineligible_referenced_citation")
+        integrity_issues = list(dict.fromkeys(integrity_issues))
+        ref_set = set(clean_refs)
         citations = [
             {
                 "citation_id": item["citation_id"],
@@ -539,8 +588,8 @@ def build_support_agent_graph(
             for cid, item in evidence_map.items()
             if cid in ref_set and cid not in quarantined_ids
         ]
-        if ev_issues or not citations:
-            reasons = ev_issues or ["missing_final_citations"]
+        if integrity_issues or not citations:
+            reasons = integrity_issues or ["missing_final_citations"]
             msg = _localized(
                 lang,
                 "I could not verify a reliable answer right now. "

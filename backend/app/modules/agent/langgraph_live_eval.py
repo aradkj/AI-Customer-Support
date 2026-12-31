@@ -36,7 +36,11 @@ from app.core.types import (
     ProviderLocality,
     RetrievalSource,
 )
-from app.modules.agent.graph import build_support_agent_graph
+from app.modules.agent.graph import (
+    build_support_agent_graph,
+    validate_quarantined_chunks,
+    validate_referenced_citation_ids,
+)
 from app.modules.agent.live_eval import redact_excerpt
 from app.modules.knowledge.citations import CitationReference
 from app.modules.knowledge.evidence import (
@@ -582,11 +586,14 @@ def run_langgraph_evaluation(
                         for h in case.hits
                         if h.citation.organization_id == org.id
                     }
-                    quarantined_cids = {
-                        str(q.get("citation_id") or "")
-                        for q in (final_state.get("quarantined_chunks") or [])
-                        if isinstance(q, dict)
-                    }
+                    raw_quarantined = final_state.get("quarantined_chunks")
+                    quarantined_cids, q_issues = validate_quarantined_chunks(raw_quarantined)
+                    ref_issues: list[str] = []
+                    clean_refs: list[str] = []
+                    if case.expect_llm_called and "referenced_citation_ids" in final_state:
+                        clean_refs, ref_issues = validate_referenced_citation_ids(
+                            final_state.get("referenced_citation_ids")
+                        )
                     claim_results = final_state.get("claim_verification_results")
                     integrity_ok, integrity_issues = validate_citation_claim_integrity(
                         final_citations=raw_final_cits,
@@ -595,6 +602,27 @@ def run_langgraph_evaluation(
                         quarantined_citation_ids=quarantined_cids,
                         trusted_org_id=org.id,
                     )
+                    combined_integrity_issues = list(
+                        dict.fromkeys([*integrity_issues, *q_issues, *ref_issues])
+                    )
+                    if case.expect_llm_called and clean_refs:
+                        ref_set = set(clean_refs)
+                        for cid in final_cits:
+                            if cid not in ref_set:
+                                combined_integrity_issues.append(
+                                    f"unreferenced_final_citation:{cid}"
+                                )
+                        for ref_id in clean_refs:
+                            if ref_id in quarantined_cids:
+                                combined_integrity_issues.append(
+                                    f"quarantined_referenced_citation:{ref_id}"
+                                )
+                            elif ref_id not in eligible_cids:
+                                combined_integrity_issues.append(
+                                    f"ineligible_referenced_citation:{ref_id}"
+                                )
+                    integrity_ok = integrity_ok and not combined_integrity_issues
+                    integrity_issues = tuple(dict.fromkeys(combined_integrity_issues))
                     checks: dict[str, bool] = {
                         "outcome_match": outcome == case.expected_outcome,
                         "evidence_outcome_match": (

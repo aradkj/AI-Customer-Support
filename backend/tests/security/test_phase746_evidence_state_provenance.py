@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 
-from app.modules.agent.graph import _canonical_evidence_map, _extract_quarantined_ids
+from app.modules.agent.graph import _canonical_evidence_map, validate_quarantined_chunks
 from app.modules.agent.langgraph_live_eval import validate_citation_claim_integrity
 from app.modules.agent.state import EvidenceItemState
 
@@ -96,11 +96,20 @@ def test_canonical_evidence_map_rejects_ambiguous_duplicate_citation_ids() -> No
 
 
 def test_extract_quarantined_ids_handles_malformed_entries_safely() -> None:
-    assert _extract_quarantined_ids(None) == set()
-    assert _extract_quarantined_ids("bad") == set()
-    assert _extract_quarantined_ids(
+    ids_none, issues_none = validate_quarantined_chunks(None)
+    assert ids_none == set()
+    assert "malformed_quarantine_state" in issues_none
+
+    ids_bad, issues_bad = validate_quarantined_chunks("bad")
+    assert ids_bad == set()
+    assert "malformed_quarantine_state" in issues_bad
+
+    ids_mixed, issues_mixed = validate_quarantined_chunks(
         ["bad", {}, {"citation_id": None}, {"citation_id": "  "}, {"citation_id": "cit-q1"}]
-    ) == {"cit-q1"}
+    )
+    assert ids_mixed == {"cit-q1"}
+    assert "malformed_quarantine_entry" in issues_mixed
+    assert "invalid_quarantine_citation_id" in issues_mixed
 
 
 def test_duplicate_final_citation_ids_fail_integrity_validation() -> None:
