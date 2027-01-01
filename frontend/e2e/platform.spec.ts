@@ -22,7 +22,7 @@ test("end-to-end auth, org isolation, ticketing, internal notes, integrations & 
   await page.getByLabel("Name").fill(`Org One ${suffix}`);
   await page.getByLabel("Slug").fill(`org-one-${suffix}`);
   await page.getByRole("button", { name: "+ Create Org" }).click();
-  await expect(page.getByLabel("Organization")).toBeVisible();
+  await expect(page.getByLabel("Organization").locator("option")).toHaveCount(1);
 
   // Create second organization via API to test tenant isolation switch
   const createdOrg1 = await page.request.post("http://127.0.0.1:8000/api/v1/auth/login", {
@@ -47,6 +47,8 @@ test("end-to-end auth, org isolation, ticketing, internal notes, integrations & 
   // Re-login so AuthOrgContext loads both real orgs
   const org2Json = (await org2Res.json()) as { id: string };
   await page.getByRole("button", { name: "Sign Out" }).click();
+  // Wait for AuthPage to mount so Email doesn't match OrganizationsPage's invite form.
+  await expect(page.getByLabel("Password")).toBeVisible();
   await page.getByLabel("Email").fill(email);
   await page.getByLabel("Password").fill(password);
   await page.getByRole("button", { name: "Sign In" }).click();
