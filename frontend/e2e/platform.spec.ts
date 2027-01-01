@@ -82,7 +82,7 @@ test("end-to-end auth, org isolation, ticketing, internal notes, integrations & 
   await page.getByPlaceholder("Escalation reason...").fill("E2E Tier 2 Review");
   await page.getByRole("button", { name: "Escalate" }).click();
   await expect(page.getByText("Activity Timeline")).toBeVisible();
-  await expect(page.getByText(/E2E Tier 2 Review/)).toBeVisible();
+  await expect(page.getByText(/E2E Tier 2 Review/).first()).toBeVisible();
 
   // Dashboard: live KPIs & System Readiness panel
   await page.getByRole("button", { name: "Dashboard" }).click();
@@ -100,7 +100,7 @@ test("end-to-end auth, org isolation, ticketing, internal notes, integrations & 
     mimeType: "text/markdown",
     buffer: Buffer.from("# Refund Policy\nFull refund within 30 days.\n"),
   });
-  await expect(page.getByRole("cell", { name: "v1" })).toBeVisible();
+  await expect(page.getByRole("cell", { name: "v1" }).first()).toBeVisible();
   await expect(page.getByText("vundefined")).toHaveCount(0);
 
   // Verify internal note NEVER appears in Customer Tickets portal
