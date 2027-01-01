@@ -109,6 +109,9 @@ _KNOWN_REASON_CODES: frozenset[str] = frozenset(
         "malformed_prompt_injection_flag",
         "malformed_indirect_injection_flag",
         "malformed_handoff_flag",
+        "quarantined_citation_in_final_answer",
+        "inconsistent_final_citation_components",
+        "inconsistent_quarantine_citation_chunk",
         # conflict attributes
         "refund_days",
         "return_days",
@@ -260,7 +263,7 @@ def _validate_verification_issues(
 def _safe_quarantined_chunks(
     raw: object, *, max_items: int = _MAX_DIAG_ITEMS
 ) -> list[dict[str, object]]:
-    """Keep only bounded, validated, non-content metadata from ``quarantined_chunks``."""
+    """Keep only bounded, validated, internally coherent ``quarantined_chunks`` metadata."""
     if not isinstance(raw, (list, tuple)):
         return []
     out: list[dict[str, object]] = []
@@ -288,6 +291,12 @@ def _safe_quarantined_chunks(
                     cleaned[k] = safe_cit
             elif isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= _MAX_SAFE_INT:
                 cleaned[k] = v
+        # Phase 7.5.9: When both citation_id and chunk_id are present, embedded chunk UUID
+        # MUST match chunk_id; drop contradictory entries rather than persisting them.
+        if "citation_id" in cleaned and "chunk_id" in cleaned:
+            embedded_chunk = str(cleaned["citation_id"]).split(":")[2]
+            if embedded_chunk != cleaned["chunk_id"]:
+                continue
         if cleaned:
             out.append(cleaned)
     return out
@@ -307,11 +316,13 @@ def _safe_claim_verification_results(
         if isinstance(entry.get("supported"), bool):
             cleaned["supported"] = entry["supported"]
         if isinstance(entry.get("citation_ids"), (list, tuple)):
-            cleaned["citation_ids"] = [
-                sid
-                for rc in entry["citation_ids"][:_MAX_DIAG_ITEMS]
-                if (sid := _safe_citation_id(rc)) is not None
-            ]
+            cleaned["citation_ids"] = list(
+                dict.fromkeys(
+                    sid
+                    for rc in entry["citation_ids"][:_MAX_DIAG_ITEMS]
+                    if (sid := _safe_citation_id(rc)) is not None
+                )
+            )
         if isinstance(entry.get("issues"), (list, tuple)):
             cleaned["issues"] = _safe_str_list(entry["issues"], max_len=_MAX_ISSUE_LEN)
         if cleaned:
@@ -334,11 +345,13 @@ def _safe_conflicts(raw: object, *, max_items: int = _MAX_DIAG_ITEMS) -> list[di
         if isinstance(entry.get("values"), (list, tuple)):
             cleaned["value_count"] = min(len(entry["values"]), _MAX_DIAG_ITEMS)
         if isinstance(entry.get("chunk_ids"), (list, tuple)):
-            cleaned["chunk_ids"] = [
-                sid
-                for rc in entry["chunk_ids"][:_MAX_DIAG_ITEMS]
-                if (sid := _safe_uuid_id(rc)) is not None
-            ]
+            cleaned["chunk_ids"] = list(
+                dict.fromkeys(
+                    sid
+                    for rc in entry["chunk_ids"][:_MAX_DIAG_ITEMS]
+                    if (sid := _safe_uuid_id(rc)) is not None
+                )
+            )
         if cleaned:
             out.append(cleaned)
     return out
@@ -480,6 +493,16 @@ def _validate_final_citations_atomically(
         if cid_clean in seen_cids:
             issues.append("duplicate_final_citation_id")
             continue
+        # Phase 7.5.9: When citation_id is canonical cit:<ver>:<chunk>, any present
+        # version_id / chunk_id fields on the same dict MUST match the embedded UUIDs.
+        if _safe_citation_id(cid_clean) is not None:
+            _prefix, emb_ver, emb_chunk = cid_clean.split(":")
+            if "version_id" in entry and entry.get("version_id") != emb_ver:
+                issues.append("inconsistent_final_citation_components")
+                continue
+            if "chunk_id" in entry and entry.get("chunk_id") != emb_chunk:
+                issues.append("inconsistent_final_citation_components")
+                continue
         seen_cids.add(cid_clean)
         validated.append(dict(entry))
 
@@ -718,6 +741,23 @@ class SupportAgentService:
                 atomic_ok = False
                 safe_citations = []
                 atomic_issues = [*atomic_issues, "verification_issues_present"]
+            # Phase 7.5.9: Quarantined evidence must never appear in final_citations.
+            q_cids = {str(q["citation_id"]) for q in safe_quarantined if "citation_id" in q}
+            q_chunks = {str(q["chunk_id"]) for q in safe_quarantined if "chunk_id" in q}
+            for cit in safe_citations:
+                cid_val = str(cit.get("citation_id") or "")
+                cit_chunk = (
+                    cid_val.split(":")[2] if _safe_citation_id(cid_val) is not None else None
+                )
+                if (
+                    cid_val in q_cids
+                    or (cit.get("chunk_id") in q_chunks)
+                    or (cit_chunk in q_chunks)
+                ):
+                    atomic_ok = False
+                    safe_citations = []
+                    atomic_issues = [*atomic_issues, "quarantined_citation_in_final_answer"]
+                    break
         persisted_outcome = (
             raw_outcome
             if atomic_ok and isinstance(raw_outcome, str)
