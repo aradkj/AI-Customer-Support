@@ -1,5 +1,6 @@
 """SupportAgentService orchestrating authz, bounded memory, LangGraph, persistence & audit."""
 
+import math
 import time
 
 from sqlalchemy import select
@@ -24,8 +25,19 @@ from app.modules.tickets.service import TicketService, map_agent_outcome_to_hand
 _MAX_DIAG_ITEMS = 50
 _MAX_ISSUE_LEN = 128
 _MAX_REASON_LEN = 200
+_MAX_META_STR_LEN = 64
+_MAX_SAFE_INT = 1_000_000_000
 _ALLOWED_QUARANTINE_KEYS: frozenset[str] = frozenset(
     {"chunk_id", "citation_id", "document_id", "reason", "pattern_count"}
+)
+_ALLOWED_QUARANTINE_REASONS: frozenset[str] = frozenset(
+    {"indirect_prompt_injection", "quarantined"}
+)
+_ALLOWED_CLAIM_RESULT_KEYS: frozenset[str] = frozenset(
+    {"claim", "citation_ids", "supported", "issues", "response_span"}
+)
+_ALLOWED_CONFLICT_KEYS: frozenset[str] = frozenset(
+    {"attribute", "values", "chunk_ids", "explanation"}
 )
 
 
@@ -78,13 +90,89 @@ def _safe_quarantined_chunks(
             if k not in entry:
                 continue
             v = entry[k]
-            if isinstance(v, str):
-                cleaned[k] = v[:_MAX_REASON_LEN]
-            elif isinstance(v, int) and not isinstance(v, bool) and v >= 0:
+            if k == "reason":
+                if isinstance(v, str) and v in _ALLOWED_QUARANTINE_REASONS:
+                    cleaned[k] = v
+                else:
+                    cleaned[k] = "quarantined"
+            elif isinstance(v, str):
+                cleaned[k] = v.strip()[:_MAX_REASON_LEN]
+            elif isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= _MAX_SAFE_INT:
                 cleaned[k] = v
         if cleaned:
             out.append(cleaned)
     return out
+
+
+def _safe_claim_verification_results(
+    raw: object, *, max_items: int = _MAX_DIAG_ITEMS
+) -> list[dict[str, object]]:
+    """Recursively sanitize ``claim_verification_results`` with strict key/type allowlists."""
+    if not isinstance(raw, (list, tuple)):
+        return []
+    out: list[dict[str, object]] = []
+    for entry in raw[:max_items]:
+        if not isinstance(entry, dict):
+            continue
+        cleaned: dict[str, object] = {}
+        if isinstance(entry.get("supported"), bool):
+            cleaned["supported"] = entry["supported"]
+        if isinstance(entry.get("citation_ids"), (list, tuple)):
+            cleaned["citation_ids"] = _safe_str_list(entry["citation_ids"], max_len=128)
+        if isinstance(entry.get("issues"), (list, tuple)):
+            cleaned["issues"] = _safe_str_list(entry["issues"], max_len=_MAX_ISSUE_LEN)
+        if isinstance(entry.get("claim"), str) and entry["claim"].strip():
+            cleaned["claim"] = entry["claim"].strip()[:_MAX_REASON_LEN]
+        if isinstance(entry.get("response_span"), str) and entry["response_span"].strip():
+            cleaned["response_span"] = entry["response_span"].strip()[:_MAX_REASON_LEN]
+        if cleaned:
+            out.append(cleaned)
+    return out
+
+
+def _safe_conflicts(raw: object, *, max_items: int = _MAX_DIAG_ITEMS) -> list[dict[str, object]]:
+    """Recursively sanitize ``conflicts`` with strict key/type allowlists."""
+    if not isinstance(raw, (list, tuple)):
+        return []
+    out: list[dict[str, object]] = []
+    for entry in raw[:max_items]:
+        if not isinstance(entry, dict):
+            continue
+        cleaned: dict[str, object] = {}
+        if isinstance(entry.get("attribute"), str) and entry["attribute"].strip():
+            cleaned["attribute"] = entry["attribute"].strip()[:_MAX_META_STR_LEN]
+        if isinstance(entry.get("values"), (list, tuple)):
+            cleaned["values"] = _safe_str_list(entry["values"], max_len=_MAX_META_STR_LEN)
+        if isinstance(entry.get("chunk_ids"), (list, tuple)):
+            cleaned["chunk_ids"] = _safe_str_list(entry["chunk_ids"], max_len=128)
+        if isinstance(entry.get("explanation"), str) and entry["explanation"].strip():
+            cleaned["explanation"] = entry["explanation"].strip()[:_MAX_REASON_LEN]
+        if cleaned:
+            out.append(cleaned)
+    return out
+
+
+def _safe_short_str(raw: object, *, default: str = "", max_len: int = _MAX_META_STR_LEN) -> str:
+    if not isinstance(raw, str):
+        return default
+    cleaned = raw.strip()
+    return cleaned[:max_len] if cleaned else default
+
+
+def _safe_optional_short_str(raw: object, *, max_len: int = _MAX_META_STR_LEN) -> str | None:
+    if not isinstance(raw, str):
+        return None
+    cleaned = raw.strip()
+    return cleaned[:max_len] if cleaned else None
+
+
+def _safe_confidence(raw: object) -> float:
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+        return 0.0
+    val = float(raw)
+    if not math.isfinite(val):
+        return 0.0
+    return max(0.0, min(1.0, val))
 
 
 def _safe_timings(raw: object, *, max_items: int = _MAX_DIAG_ITEMS) -> dict[str, float]:
@@ -99,9 +187,8 @@ def _safe_timings(raw: object, *, max_items: int = _MAX_DIAG_ITEMS) -> dict[str,
             and k.strip()
             and isinstance(v, (int, float))
             and not isinstance(v, bool)
+            and math.isfinite(float(v))
             and v >= 0
-            and v == v  # reject NaN
-            and v != float("inf")
         ):
             out[k.strip()[:64]] = round(float(v), 2)
     return out
@@ -110,7 +197,7 @@ def _safe_timings(raw: object, *, max_items: int = _MAX_DIAG_ITEMS) -> dict[str,
 def _safe_nonneg_int(raw: object, *, default: int = 0) -> int:
     if isinstance(raw, bool) or not isinstance(raw, int):
         return default
-    return raw if raw >= 0 else default
+    return raw if 0 <= raw <= _MAX_SAFE_INT else default
 
 
 def _safe_list(raw: object, *, max_items: int = _MAX_DIAG_ITEMS) -> list[object]:
@@ -375,12 +462,16 @@ class SupportAgentService:
         apply_db_tenant_context(session, org_id=org_id, bypass_rls=False)
 
         raw_outcome = final_state.get("outcome")
-        raw_lang = str(final_state.get("language") or "en")
+        raw_lang = _safe_short_str(final_state.get("language"), default="en", max_len=16)
         raw_ver_issues, ver_meta_errors = _validate_verification_issues(
             final_state.get("verification_issues"),
             field_present=("verification_issues" in final_state),
         )
         safe_quarantined = _safe_quarantined_chunks(final_state.get("quarantined_chunks"))
+        safe_claim_results = _safe_claim_verification_results(
+            final_state.get("claim_verification_results")
+        )
+        safe_conflicts = _safe_conflicts(final_state.get("conflicts"))
         safe_retrieved_count = _safe_nonneg_int(final_state.get("retrieved_evidence_count"))
         safe_step_count = _safe_nonneg_int(final_state.get("step_count"))
         safe_timings = _safe_timings(final_state.get("step_timings_ms"))
@@ -389,13 +480,18 @@ class SupportAgentService:
             org_id,
             outcome=raw_outcome,
         )
-        # Phases 7.5.3–7.5.4: An ANSWERED outcome must never coexist with failed or
-        # malformed verification metadata.
+        # Phases 7.5.3–7.5.5: An ANSWERED outcome requires EXPLICIT verifier attestation
+        # (verification_passed is True) and zero failed/malformed verification metadata.
         if raw_outcome == AgentOutcome.ANSWERED.value and atomic_ok:
-            if final_state.get("verification_passed") is False:
+            vp = final_state.get("verification_passed")
+            if vp is False:
                 atomic_ok = False
                 safe_citations = []
                 atomic_issues = [*atomic_issues, "verification_failed_flag"]
+            elif vp is not True:
+                atomic_ok = False
+                safe_citations = []
+                atomic_issues = [*atomic_issues, "missing_or_invalid_verification_passed"]
             if ver_meta_errors:
                 atomic_ok = False
                 safe_citations = []
@@ -459,17 +555,19 @@ class SupportAgentService:
             request_id=req_id,
             outcome=persisted_outcome,
             language=raw_lang,
-            intent=str(final_state.get("intent") or "unknown"),
-            intent_confidence=float(final_state.get("intent_confidence") or 0.0),
-            risk_decision=str(final_state.get("risk_decision") or "normal"),
-            data_classification=final_state.get("data_classification"),
-            evidence_outcome=str(final_state.get("evidence_outcome") or "insufficient"),
+            intent=_safe_short_str(final_state.get("intent"), default="unknown"),
+            intent_confidence=_safe_confidence(final_state.get("intent_confidence")),
+            risk_decision=_safe_short_str(final_state.get("risk_decision"), default="normal"),
+            data_classification=_safe_optional_short_str(final_state.get("data_classification")),
+            evidence_outcome=_safe_short_str(
+                final_state.get("evidence_outcome"), default="insufficient"
+            ),
             prompt_injection_detected=bool(final_state.get("prompt_injection_detected")),
             handoff_recommended=persisted_handoff,
-            handoff_reason=persisted_handoff_reason,
-            abstention_reason=persisted_abstention_reason,
-            provider_id=final_state.get("provider_id"),
-            model_id=final_state.get("model_id"),
+            handoff_reason=_safe_optional_short_str(persisted_handoff_reason, max_len=200),
+            abstention_reason=_safe_optional_short_str(persisted_abstention_reason, max_len=500),
+            provider_id=_safe_optional_short_str(final_state.get("provider_id")),
+            model_id=_safe_optional_short_str(final_state.get("model_id")),
             citations_json=safe_citations,
             diagnostics_json={
                 "risk_reasons": _safe_str_list(final_state.get("risk_reasons")),
@@ -477,11 +575,9 @@ class SupportAgentService:
                 "retrieved_evidence_count": safe_retrieved_count,
                 "indirect_injection_detected": bool(final_state.get("indirect_injection_detected")),
                 "quarantined_chunks": safe_quarantined,
-                "claim_verification_results": _safe_list(
-                    final_state.get("claim_verification_results")
-                ),
+                "claim_verification_results": safe_claim_results,
                 "verification_issues": persisted_verification_issues,
-                "conflicts": _safe_list(final_state.get("conflicts")),
+                "conflicts": safe_conflicts,
                 "step_timings_ms": safe_timings,
             },
             total_latency_ms=total_latency_ms,
