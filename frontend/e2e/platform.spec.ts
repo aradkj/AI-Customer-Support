@@ -18,7 +18,7 @@ test("end-to-end auth, org isolation, ticketing, internal notes, integrations & 
   await expect(page.getByText("Create or join an organization to begin.")).toBeVisible();
 
   // Create first organization directly through the UI (zero-org onboarding)
-  await page.getByRole("button", { name: "Organizations" }).click();
+  await page.getByRole("button", { name: "Organizations", exact: true }).click();
   await page.getByLabel("Name").fill(`Org One ${suffix}`);
   await page.getByLabel("Slug").fill(`org-one-${suffix}`);
   await page.getByRole("button", { name: "+ Create Org" }).click();
