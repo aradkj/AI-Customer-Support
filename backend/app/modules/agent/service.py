@@ -112,6 +112,7 @@ _KNOWN_REASON_CODES: frozenset[str] = frozenset(
         "quarantined_citation_in_final_answer",
         "inconsistent_final_citation_components",
         "inconsistent_quarantine_citation_chunk",
+        "invalid_quarantine_identifier",
         # conflict attributes
         "refund_days",
         "return_days",
@@ -260,17 +261,38 @@ def _validate_verification_issues(
     return list(dict.fromkeys(valid)), list(dict.fromkeys(meta_errors))
 
 
-def _safe_quarantined_chunks(
-    raw: object, *, max_items: int = _MAX_DIAG_ITEMS
-) -> list[dict[str, object]]:
-    """Keep only bounded, validated, internally coherent ``quarantined_chunks`` metadata."""
+def _collect_quarantine_identities(
+    raw: object,
+    *,
+    field_present: bool,
+    max_items: int = _MAX_DIAG_ITEMS,
+) -> tuple[list[dict[str, object]], set[str], set[str], list[str]]:
+    """Sanitize quarantine records and extract ALL quarantine identities fail-closed.
+
+    Returns ``(safe_entries, q_citation_ids, q_chunk_ids, q_errors)``.
+    Crucially, the chunk UUID embedded inside any valid canonical ``citation_id``
+    is ALWAYS added to ``q_chunk_ids`` so a quarantined chunk cannot re-enter a
+    final answer under a different document version citation.
+    """
+    if not field_present:
+        return [], set(), set(), []
     if not isinstance(raw, (list, tuple)):
-        return []
+        return [], set(), set(), ["malformed_quarantine_state"]
+
     out: list[dict[str, object]] = []
+    q_cids: set[str] = set()
+    q_chunks: set[str] = set()
+    q_errors: list[str] = []
+    seen_keys: set[tuple[str | None, str | None, str | None, str]] = set()
+    if len(raw) > max_items:
+        q_errors.append("malformed_quarantine_state")
+
     for entry in raw[:max_items]:
         if not isinstance(entry, dict):
+            q_errors.append("malformed_quarantine_entry")
             continue
         cleaned: dict[str, object] = {}
+        entry_bad_id = False
         for k in _ALLOWED_QUARANTINE_KEYS:
             if k not in entry:
                 continue
@@ -283,23 +305,65 @@ def _safe_quarantined_chunks(
                 )
             elif k in {"chunk_id", "document_id"}:
                 safe_id = _safe_uuid_id(v)
-                if safe_id is not None:
+                if safe_id is None:
+                    q_errors.append("invalid_quarantine_identifier")
+                    entry_bad_id = True
+                else:
                     cleaned[k] = safe_id
             elif k == "citation_id":
                 safe_cit = _safe_citation_id(v)
-                if safe_cit is not None:
+                if safe_cit is None:
+                    q_errors.append("invalid_quarantine_identifier")
+                    entry_bad_id = True
+                else:
                     cleaned[k] = safe_cit
             elif isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= _MAX_SAFE_INT:
                 cleaned[k] = v
-        # Phase 7.5.9: When both citation_id and chunk_id are present, embedded chunk UUID
-        # MUST match chunk_id; drop contradictory entries rather than persisting them.
+
+        # Phase 7.5.9+: When both citation_id and chunk_id are present, embedded chunk UUID
+        # MUST match chunk_id; drop contradictory entries AND record q_errors.
         if "citation_id" in cleaned and "chunk_id" in cleaned:
             embedded_chunk = str(cleaned["citation_id"]).split(":")[2]
             if embedded_chunk != cleaned["chunk_id"]:
+                q_errors.append("inconsistent_quarantine_citation_chunk")
+                # Keep BOTH chunk identities quarantined so contradiction cannot weaken boundary!
+                q_cids.add(str(cleaned["citation_id"]))
+                q_chunks.add(embedded_chunk)
+                q_chunks.add(str(cleaned["chunk_id"]))
                 continue
-        if cleaned:
+
+        # Always extract ALL available quarantine identities (including embedded chunk UUID!).
+        if "citation_id" in cleaned:
+            cit_str = str(cleaned["citation_id"])
+            q_cids.add(cit_str)
+            q_chunks.add(cit_str.split(":")[2])
+        if "chunk_id" in cleaned:
+            q_chunks.add(str(cleaned["chunk_id"]))
+
+        if cleaned and not entry_bad_id:
+            dedup_key = (
+                cleaned.get("citation_id") if isinstance(cleaned.get("citation_id"), str) else None,
+                cleaned.get("chunk_id") if isinstance(cleaned.get("chunk_id"), str) else None,
+                cleaned.get("document_id") if isinstance(cleaned.get("document_id"), str) else None,
+                str(cleaned.get("reason") or "quarantined"),
+            )
+            if dedup_key not in seen_keys:
+                seen_keys.add(dedup_key)
+                out.append(cleaned)
+        elif cleaned:
             out.append(cleaned)
-    return out
+
+    return out, q_cids, q_chunks, list(dict.fromkeys(q_errors))
+
+
+def _safe_quarantined_chunks(
+    raw: object, *, max_items: int = _MAX_DIAG_ITEMS
+) -> list[dict[str, object]]:
+    """Keep only bounded, validated, internally coherent ``quarantined_chunks`` metadata."""
+    entries, _cids, _chunks, _errors = _collect_quarantine_identities(
+        raw, field_present=True, max_items=max_items
+    )
+    return entries
 
 
 def _safe_claim_verification_results(
@@ -682,7 +746,10 @@ class SupportAgentService:
             final_state.get("verification_issues"),
             field_present=("verification_issues" in final_state),
         )
-        safe_quarantined = _safe_quarantined_chunks(final_state.get("quarantined_chunks"))
+        safe_quarantined, q_cids, q_chunks, q_meta_errors = _collect_quarantine_identities(
+            final_state.get("quarantined_chunks"),
+            field_present=("quarantined_chunks" in final_state),
+        )
         safe_claim_results = _safe_claim_verification_results(
             final_state.get("claim_verification_results")
         )
@@ -741,9 +808,12 @@ class SupportAgentService:
                 atomic_ok = False
                 safe_citations = []
                 atomic_issues = [*atomic_issues, "verification_issues_present"]
-            # Phase 7.5.9: Quarantined evidence must never appear in final_citations.
-            q_cids = {str(q["citation_id"]) for q in safe_quarantined if "citation_id" in q}
-            q_chunks = {str(q["chunk_id"]) for q in safe_quarantined if "chunk_id" in q}
+            if q_meta_errors:
+                atomic_ok = False
+                safe_citations = []
+                atomic_issues = [*atomic_issues, *q_meta_errors]
+            # Compare final citations against ALL quarantine identities (explicit chunk_id,
+            # canonical citation_id, AND embedded chunk UUID from any quarantined citation_id).
             for cit in safe_citations:
                 cid_val = str(cit.get("citation_id") or "")
                 cit_chunk = (
@@ -788,7 +858,15 @@ class SupportAgentService:
             else f"verification_failed: {', '.join(atomic_issues)}"
         )
         persisted_verification_issues = list(
-            dict.fromkeys([*raw_ver_issues, *ver_meta_errors, *bool_meta_errors, *atomic_issues])
+            dict.fromkeys(
+                [
+                    *raw_ver_issues,
+                    *ver_meta_errors,
+                    *q_meta_errors,
+                    *bool_meta_errors,
+                    *atomic_issues,
+                ]
+            )
         )
         assistant_msg = ConversationMessage(
             organization_id=org_id,

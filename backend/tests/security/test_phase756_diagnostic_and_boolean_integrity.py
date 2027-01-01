@@ -140,7 +140,10 @@ def test_secret_sentinels_never_persist_in_any_diagnostic_field() -> None:
     assert SENTINEL not in audit_json
     assert ex.diagnostics_json["risk_reasons"] == ["redacted_reason"]
     assert ex.diagnostics_json["evidence_reasons"] == ["redacted_reason"]
-    assert ex.diagnostics_json["verification_issues"] == ["redacted_reason"]
+    assert ex.diagnostics_json["verification_issues"] == [
+        "redacted_reason",
+        "invalid_quarantine_identifier",
+    ]
     cr = ex.diagnostics_json["claim_verification_results"][0]
     assert "claim" not in cr and "response_span" not in cr
     assert cr["citation_ids"] == [valid_cit]

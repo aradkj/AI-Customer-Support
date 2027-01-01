@@ -145,7 +145,10 @@ def test_regex_safe_secret_sentinels_cannot_persist_in_diagnostics(sentinel: str
     assert sentinel not in audit_str
     assert ex.diagnostics_json["risk_reasons"] == ["redacted_reason"]
     assert ex.diagnostics_json["evidence_reasons"] == ["redacted_reason"]
-    assert ex.diagnostics_json["verification_issues"] == ["redacted_reason"]
+    assert ex.diagnostics_json["verification_issues"] == [
+        "redacted_reason",
+        "invalid_quarantine_identifier",
+    ]
     assert msg.content == "Could you clarify your question?"
 
 
