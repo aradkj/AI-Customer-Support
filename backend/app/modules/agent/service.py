@@ -21,19 +21,110 @@ from app.modules.organizations.models import Organization
 from app.modules.providers.router_service import ModelRouterService, get_or_default_ai_config
 from app.modules.tickets.service import TicketService, map_agent_outcome_to_handoff_reason
 
+_MAX_DIAG_ITEMS = 50
+_MAX_ISSUE_LEN = 128
+_MAX_REASON_LEN = 200
+_ALLOWED_QUARANTINE_KEYS: frozenset[str] = frozenset(
+    {"chunk_id", "citation_id", "document_id", "reason", "pattern_count"}
+)
 
-def _safe_str_list(raw: object) -> list[str]:
+
+def _safe_str_list(
+    raw: object, *, max_items: int = _MAX_DIAG_ITEMS, max_len: int = _MAX_REASON_LEN
+) -> list[str]:
     if not isinstance(raw, (list, tuple)):
         return []
-    return [str(item) for item in raw if isinstance(item, str) and item.strip()]
+    return [
+        item.strip()[:max_len] for item in raw[:max_items] if isinstance(item, str) and item.strip()
+    ]
 
 
-def _safe_list(raw: object) -> list[object]:
-    return list(raw) if isinstance(raw, (list, tuple)) else []
+def _validate_verification_issues(
+    raw: object, *, field_present: bool
+) -> tuple[list[str], list[str]]:
+    """Strictly validate ``verification_issues`` without silently dropping bad entries.
+
+    Returns ``(valid_issue_codes, metadata_errors)``.
+    """
+    if not field_present:
+        return [], []
+    if not isinstance(raw, (list, tuple)):
+        return [], ["malformed_verification_issues"]
+
+    valid: list[str] = []
+    meta_errors: list[str] = []
+    if len(raw) > _MAX_DIAG_ITEMS:
+        meta_errors.append("malformed_verification_issues")
+    for item in raw[:_MAX_DIAG_ITEMS]:
+        if not isinstance(item, str) or not item.strip():
+            meta_errors.append("invalid_verification_issue_entry")
+            continue
+        valid.append(item.strip()[:_MAX_ISSUE_LEN])
+    return list(dict.fromkeys(valid)), list(dict.fromkeys(meta_errors))
 
 
-def _safe_dict(raw: object) -> dict[str, object]:
-    return dict(raw) if isinstance(raw, dict) else {}
+def _safe_quarantined_chunks(
+    raw: object, *, max_items: int = _MAX_DIAG_ITEMS
+) -> list[dict[str, object]]:
+    """Keep only bounded, non-content metadata fields from ``quarantined_chunks``."""
+    if not isinstance(raw, (list, tuple)):
+        return []
+    out: list[dict[str, object]] = []
+    for entry in raw[:max_items]:
+        if not isinstance(entry, dict):
+            continue
+        cleaned: dict[str, object] = {}
+        for k in _ALLOWED_QUARANTINE_KEYS:
+            if k not in entry:
+                continue
+            v = entry[k]
+            if isinstance(v, str):
+                cleaned[k] = v[:_MAX_REASON_LEN]
+            elif isinstance(v, int) and not isinstance(v, bool) and v >= 0:
+                cleaned[k] = v
+        if cleaned:
+            out.append(cleaned)
+    return out
+
+
+def _safe_timings(raw: object, *, max_items: int = _MAX_DIAG_ITEMS) -> dict[str, float]:
+    if not isinstance(raw, dict):
+        return {}
+    out: dict[str, float] = {}
+    for idx, (k, v) in enumerate(raw.items()):
+        if idx >= max_items:
+            break
+        if (
+            isinstance(k, str)
+            and k.strip()
+            and isinstance(v, (int, float))
+            and not isinstance(v, bool)
+            and v >= 0
+            and v == v  # reject NaN
+            and v != float("inf")
+        ):
+            out[k.strip()[:64]] = round(float(v), 2)
+    return out
+
+
+def _safe_nonneg_int(raw: object, *, default: int = 0) -> int:
+    if isinstance(raw, bool) or not isinstance(raw, int):
+        return default
+    return raw if raw >= 0 else default
+
+
+def _safe_list(raw: object, *, max_items: int = _MAX_DIAG_ITEMS) -> list[object]:
+    if not isinstance(raw, (list, tuple)):
+        return []
+    out: list[object] = []
+    for item in raw[:max_items]:
+        if isinstance(item, dict):
+            out.append(item)
+        elif isinstance(item, str):
+            out.append(item[:_MAX_REASON_LEN])
+        elif isinstance(item, (int, float, bool)) or item is None:
+            out.append(item)
+    return out
 
 
 def _safe_abstention_message(lang: str) -> str:
@@ -285,18 +376,30 @@ class SupportAgentService:
 
         raw_outcome = final_state.get("outcome")
         raw_lang = str(final_state.get("language") or "en")
-        raw_ver_issues = _safe_str_list(final_state.get("verification_issues"))
+        raw_ver_issues, ver_meta_errors = _validate_verification_issues(
+            final_state.get("verification_issues"),
+            field_present=("verification_issues" in final_state),
+        )
+        safe_quarantined = _safe_quarantined_chunks(final_state.get("quarantined_chunks"))
+        safe_retrieved_count = _safe_nonneg_int(final_state.get("retrieved_evidence_count"))
+        safe_step_count = _safe_nonneg_int(final_state.get("step_count"))
+        safe_timings = _safe_timings(final_state.get("step_timings_ms"))
         atomic_ok, safe_citations, atomic_issues = _validate_final_citations_atomically(
             final_state.get("final_citations"),
             org_id,
             outcome=raw_outcome,
         )
-        # Phase 7.5.3: An ANSWERED outcome must never coexist with failed verification.
+        # Phases 7.5.3–7.5.4: An ANSWERED outcome must never coexist with failed or
+        # malformed verification metadata.
         if raw_outcome == AgentOutcome.ANSWERED.value and atomic_ok:
             if final_state.get("verification_passed") is False:
                 atomic_ok = False
                 safe_citations = []
                 atomic_issues = [*atomic_issues, "verification_failed_flag"]
+            if ver_meta_errors:
+                atomic_ok = False
+                safe_citations = []
+                atomic_issues = [*atomic_issues, *ver_meta_errors]
             if raw_ver_issues:
                 atomic_ok = False
                 safe_citations = []
@@ -333,7 +436,9 @@ class SupportAgentService:
             if atomic_ok
             else f"verification_failed: {', '.join(atomic_issues)}"
         )
-        persisted_verification_issues = list(dict.fromkeys([*raw_ver_issues, *atomic_issues]))
+        persisted_verification_issues = list(
+            dict.fromkeys([*raw_ver_issues, *ver_meta_errors, *atomic_issues])
+        )
         assistant_msg = ConversationMessage(
             organization_id=org_id,
             conversation_id=conv_id,
@@ -369,18 +474,18 @@ class SupportAgentService:
             diagnostics_json={
                 "risk_reasons": _safe_str_list(final_state.get("risk_reasons")),
                 "evidence_reasons": _safe_str_list(final_state.get("evidence_reasons")),
-                "retrieved_evidence_count": int(final_state.get("retrieved_evidence_count") or 0),
+                "retrieved_evidence_count": safe_retrieved_count,
                 "indirect_injection_detected": bool(final_state.get("indirect_injection_detected")),
-                "quarantined_chunks": _safe_list(final_state.get("quarantined_chunks")),
+                "quarantined_chunks": safe_quarantined,
                 "claim_verification_results": _safe_list(
                     final_state.get("claim_verification_results")
                 ),
                 "verification_issues": persisted_verification_issues,
                 "conflicts": _safe_list(final_state.get("conflicts")),
-                "step_timings_ms": _safe_dict(final_state.get("step_timings_ms")),
+                "step_timings_ms": safe_timings,
             },
             total_latency_ms=total_latency_ms,
-            step_count=int(final_state.get("step_count") or 0),
+            step_count=safe_step_count,
         )
         session.add(execution)
 
@@ -409,7 +514,7 @@ class SupportAgentService:
                 "evidence_outcome": execution.evidence_outcome,
                 "prompt_injection_detected": execution.prompt_injection_detected,
                 "indirect_injection_detected": bool(final_state.get("indirect_injection_detected")),
-                "quarantined_chunk_count": len(final_state.get("quarantined_chunks") or []),
+                "quarantined_chunk_count": len(safe_quarantined),
                 "handoff_recommended": execution.handoff_recommended,
             },
         )

@@ -219,7 +219,7 @@ def test_malformed_diagnostics_do_not_crash_persistence() -> None:
         }
     )
     assert ex.outcome == AgentOutcome.CLARIFICATION.value
-    assert ex.diagnostics_json["verification_issues"] == []
+    assert ex.diagnostics_json["verification_issues"] == ["malformed_verification_issues"]
     assert ex.diagnostics_json["risk_reasons"] == []
     assert ex.diagnostics_json["evidence_reasons"] == []
     assert ex.diagnostics_json["quarantined_chunks"] == []
