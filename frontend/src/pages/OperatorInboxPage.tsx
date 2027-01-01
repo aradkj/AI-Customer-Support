@@ -5,6 +5,18 @@ import { useAuthOrg } from "../context/AuthOrgContext";
 import { STRINGS } from "../i18n/strings";
 import type { Membership, Ticket, TicketHistory } from "../types/api";
 
+const STATUS_OPTIONS = [
+  "open",
+  "assigned",
+  "in_progress",
+  "waiting_for_customer",
+  "waiting_for_internal_review",
+  "resolved",
+  "closed",
+] as const;
+
+const PRIORITY_OPTIONS = ["low", "normal", "high", "urgent"] as const;
+
 export function OperatorInboxPage({ orgId }: { orgId: string }) {
   const { locale, isSupervisorPlus } = useAuthOrg();
   const t = STRINGS[locale];
@@ -12,12 +24,15 @@ export function OperatorInboxPage({ orgId }: { orgId: string }) {
   const [members, setMembers] = useState<Membership[]>([]);
   const [statusFilter, setStatusFilter] = useState("");
   const [priorityFilter, setPriorityFilter] = useState("");
+  const [unassignedOnly, setUnassignedOnly] = useState(false);
   const [search, setSearch] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [history, setHistory] = useState<TicketHistory | null>(null);
   const [msgDraft, setMsgDraft] = useState("");
   const [msgMode, setMsgMode] = useState<"reply" | "internal">("reply");
   const [assigneeId, setAssigneeId] = useState("");
+  const [escalateReason, setEscalateReason] = useState("");
+  const [escalatePriority, setEscalatePriority] = useState("high");
   const [error, setError] = useState<string | null>(null);
 
   const loadQueue = useCallback(async () => {
@@ -25,13 +40,14 @@ export function OperatorInboxPage({ orgId }: { orgId: string }) {
       const params = new URLSearchParams();
       if (statusFilter) params.set("status", statusFilter);
       if (priorityFilter) params.set("priority", priorityFilter);
+      if (unassignedOnly) params.set("unassigned", "true");
       if (search.trim()) params.set("q", search.trim());
       const res = await api.listTickets(orgId, params);
       setTickets(res.items);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load ticket inbox.");
     }
-  }, [orgId, statusFilter, priorityFilter, search]);
+  }, [orgId, statusFilter, priorityFilter, unassignedOnly, search]);
 
   const loadDetail = useCallback(
     async (id: string) => {
@@ -103,35 +119,44 @@ export function OperatorInboxPage({ orgId }: { orgId: string }) {
             onChange={(e) => setSearch(e.target.value)}
           />
         </div>
-        <div className="row" style={{ marginBottom: "0.75rem" }}>
+        <div className="row" style={{ marginBottom: "0.5rem" }}>
           <select
             className="select"
+            aria-label="Filter by status"
             style={{ flex: 1 }}
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
           >
             <option value="">All statuses</option>
-            <option value="open">open</option>
-            <option value="assigned">assigned</option>
-            <option value="in_progress">in_progress</option>
-            <option value="waiting_for_customer">waiting_for_customer</option>
-            <option value="waiting_for_internal_review">waiting_for_internal_review</option>
-            <option value="resolved">resolved</option>
-            <option value="closed">closed</option>
+            {STATUS_OPTIONS.map((s) => (
+              <option key={s} value={s}>
+                {s}
+              </option>
+            ))}
           </select>
           <select
             className="select"
+            aria-label="Filter by priority"
             style={{ flex: 1 }}
             value={priorityFilter}
             onChange={(e) => setPriorityFilter(e.target.value)}
           >
             <option value="">All priorities</option>
-            <option value="low">low</option>
-            <option value="normal">normal</option>
-            <option value="high">high</option>
-            <option value="urgent">urgent</option>
+            {PRIORITY_OPTIONS.map((p) => (
+              <option key={p} value={p}>
+                {p}
+              </option>
+            ))}
           </select>
         </div>
+        <label className="row" style={{ marginBottom: "0.75rem", fontSize: "0.85rem" }}>
+          <input
+            type="checkbox"
+            checked={unassignedOnly}
+            onChange={(e) => setUnassignedOnly(e.target.checked)}
+          />
+          Unassigned only
+        </label>
         {tickets.length === 0 ? (
           <EmptyState message={t.noData} />
         ) : (
@@ -168,33 +193,21 @@ export function OperatorInboxPage({ orgId }: { orgId: string }) {
                   <StatusBadge value={tk.status} />
                   <StatusBadge value={tk.priority} />
                   <span className="badge">{tk.source}</span>
+                  <span className="badge">{tk.category}</span>
                   <span className="badge">v{tk.version}</span>
                 </div>
               </div>
               <div className="row">
                 {tk.status !== "resolved" && tk.status !== "closed" && (
-                  <>
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      onClick={() =>
-                        void runAction(() =>
-                          api.escalateTicket(orgId, tk.id, "Escalated by operator", "high", tk.version),
-                        )
-                      }
-                    >
-                      Escalate
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-sm btn-primary"
-                      onClick={() =>
-                        void runAction(() => api.resolveTicket(orgId, tk.id, tk.version))
-                      }
-                    >
-                      Resolve
-                    </button>
-                  </>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-primary"
+                    onClick={() =>
+                      void runAction(() => api.resolveTicket(orgId, tk.id, tk.version))
+                    }
+                  >
+                    Resolve
+                  </button>
                 )}
                 {tk.status === "resolved" && (
                   <button
@@ -205,55 +218,184 @@ export function OperatorInboxPage({ orgId }: { orgId: string }) {
                     Close
                   </button>
                 )}
+                {(tk.status === "resolved" || tk.status === "closed") && (
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() =>
+                      void runAction(() =>
+                        api.reopenTicket(orgId, tk.id, "Reopened by operator", tk.version),
+                      )
+                    }
+                  >
+                    Reopen
+                  </button>
+                )}
               </div>
             </div>
 
             {tk.handoff_summary && (
               <div className="alert alert-warning">
                 <strong>AI Handoff ({tk.handoff_reason}):</strong> {tk.handoff_summary}
-              </div>
-            )}
-
-            {isSupervisorPlus && tk.status !== "closed" && (
-              <div className="row" style={{ marginBottom: "0.9rem" }}>
-                <select
-                  className="select"
-                  style={{ maxWidth: "240px" }}
-                  value={assigneeId}
-                  onChange={(e) => setAssigneeId(e.target.value)}
-                >
-                  <option value="">Unassigned</option>
-                  {members.map((m) => (
-                    <option key={m.user_id} value={m.user_id}>
-                      {m.user_email || m.user_id} ({m.role})
-                    </option>
-                  ))}
-                </select>
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  disabled={!assigneeId}
-                  onClick={() =>
-                    void runAction(() => api.assignTicket(orgId, tk.id, assigneeId, tk.version))
-                  }
-                >
-                  Assign
-                </button>
-                {tk.assigned_to_user_id && (
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    onClick={() =>
-                      void runAction(() => api.unassignTicket(orgId, tk.id, tk.version))
-                    }
-                  >
-                    Unassign
-                  </button>
+                {tk.conversation_id && (
+                  <div className="muted" style={{ marginTop: "0.25rem", fontSize: "0.8rem" }}>
+                    Conversation: {tk.conversation_id}
+                  </div>
                 )}
               </div>
             )}
 
-            <div style={{ maxHeight: "360px", overflowY: "auto", marginBottom: "1rem" }}>
+            {tk.evidence_refs_json && tk.evidence_refs_json.length > 0 && (
+              <div style={{ marginBottom: "0.75rem" }}>
+                <div className="muted" style={{ fontSize: "0.8rem", marginBottom: "0.25rem" }}>
+                  Linked Evidence & Citations
+                </div>
+                <div className="row">
+                  {tk.evidence_refs_json.map((cit) => (
+                    <span key={cit.citation_id} className="badge badge-info">
+                      {cit.display_name || cit.citation_id}
+                      {cit.version_number ? ` v${cit.version_number}` : ""}
+                      {cit.page_number ? ` p.${cit.page_number}` : ""}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="row" style={{ marginBottom: "0.75rem", flexWrap: "wrap" }}>
+              <select
+                className="select"
+                aria-label="Ticket priority"
+                style={{ maxWidth: "150px" }}
+                value={tk.priority}
+                disabled={tk.status === "closed"}
+                onChange={(e) =>
+                  void runAction(() =>
+                    api.updateTicketPriority(
+                      orgId,
+                      tk.id,
+                      e.target.value,
+                      "Priority updated by operator",
+                      tk.version,
+                    ),
+                  )
+                }
+              >
+                {PRIORITY_OPTIONS.map((p) => (
+                  <option key={p} value={p}>
+                    {p}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                className="select"
+                aria-label="Transition status"
+                style={{ maxWidth: "220px" }}
+                value={tk.status}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  if (next === tk.status) return;
+                  void runAction(() =>
+                    api.transitionTicketStatus(
+                      orgId,
+                      tk.id,
+                      next,
+                      "Status updated by operator",
+                      tk.version,
+                    ),
+                  );
+                }}
+              >
+                {STATUS_OPTIONS.map((s) => (
+                  <option key={s} value={s}>
+                    {s}
+                  </option>
+                ))}
+              </select>
+
+              {isSupervisorPlus && tk.status !== "closed" && (
+                <>
+                  <select
+                    className="select"
+                    aria-label="Assign operator"
+                    style={{ maxWidth: "220px" }}
+                    value={assigneeId}
+                    onChange={(e) => setAssigneeId(e.target.value)}
+                  >
+                    <option value="">Unassigned</option>
+                    {members.map((m) => (
+                      <option key={m.user_id} value={m.user_id}>
+                        {m.user_email || m.user_id} ({m.role})
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    disabled={!assigneeId}
+                    onClick={() =>
+                      void runAction(() => api.assignTicket(orgId, tk.id, assigneeId, tk.version))
+                    }
+                  >
+                    Assign
+                  </button>
+                  {tk.assigned_to_user_id && (
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() =>
+                        void runAction(() => api.unassignTicket(orgId, tk.id, tk.version))
+                      }
+                    >
+                      Unassign
+                    </button>
+                  )}
+                </>
+              )}
+            </div>
+
+            {tk.status !== "resolved" && tk.status !== "closed" && (
+              <div className="row" style={{ marginBottom: "0.9rem" }}>
+                <input
+                  className="input"
+                  style={{ flex: 1 }}
+                  placeholder="Escalation reason..."
+                  value={escalateReason}
+                  onChange={(e) => setEscalateReason(e.target.value)}
+                />
+                <select
+                  className="select"
+                  aria-label="Escalation priority"
+                  style={{ maxWidth: "120px" }}
+                  value={escalatePriority}
+                  onChange={(e) => setEscalatePriority(e.target.value)}
+                >
+                  <option value="high">high</option>
+                  <option value="urgent">urgent</option>
+                </select>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() =>
+                    void runAction(async () => {
+                      await api.escalateTicket(
+                        orgId,
+                        tk.id,
+                        escalateReason.trim() || "Escalated by operator",
+                        escalatePriority,
+                        tk.version,
+                      );
+                      setEscalateReason("");
+                    })
+                  }
+                >
+                  Escalate
+                </button>
+              </div>
+            )}
+
+            <div style={{ maxHeight: "340px", overflowY: "auto", marginBottom: "1rem" }}>
               {history.messages.map((m) => (
                 <div
                   key={m.id}
@@ -278,7 +420,7 @@ export function OperatorInboxPage({ orgId }: { orgId: string }) {
               ))}
             </div>
 
-            <form onSubmit={handleSendMessage}>
+            <form onSubmit={handleSendMessage} style={{ marginBottom: "1rem" }}>
               <div className="row" style={{ marginBottom: "0.5rem" }}>
                 <button
                   type="button"
@@ -314,6 +456,25 @@ export function OperatorInboxPage({ orgId }: { orgId: string }) {
                 {t.send}
               </button>
             </form>
+
+            {(history.assignments.length > 0 || history.escalations.length > 0) && (
+              <div style={{ borderTop: "1px solid #e2e8f0", paddingTop: "0.75rem" }}>
+                <h3 style={{ margin: "0 0 0.5rem", fontSize: "0.95rem" }}>Activity Timeline</h3>
+                {history.escalations.map((esc) => (
+                  <div key={esc.id} className="muted" style={{ fontSize: "0.82rem", marginBottom: "0.25rem" }}>
+                    Escalated ({esc.previous_priority} → {esc.new_priority}): {esc.reason} ·{" "}
+                    {new Date(esc.created_at).toLocaleString()}
+                  </div>
+                ))}
+                {history.assignments.map((a) => (
+                  <div key={a.id} className="muted" style={{ fontSize: "0.82rem", marginBottom: "0.25rem" }}>
+                    Assignment: {a.previous_assignee_id ?? "unassigned"} →{" "}
+                    {a.new_assignee_id ?? "unassigned"} ({a.reason}) ·{" "}
+                    {new Date(a.created_at).toLocaleString()}
+                  </div>
+                ))}
+              </div>
+            )}
           </>
         )}
       </div>

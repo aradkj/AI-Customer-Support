@@ -15,6 +15,10 @@ export function OrganizationsPage({ orgId }: { orgId: string }) {
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
+    if (!orgId) {
+      setMembers([]);
+      return;
+    }
     try {
       const res = await api.listMembers(orgId);
       setMembers(res.items);
@@ -112,7 +116,7 @@ export function OrganizationsPage({ orgId }: { orgId: string }) {
           </form>
         </div>
 
-        {isAdminPlus && (
+        {orgId && isAdminPlus && (
           <div className="card">
             <h3 style={{ marginTop: 0 }}>Invite Member</h3>
             {inviteNote && <div className="alert alert-info">{inviteNote}</div>}

@@ -178,21 +178,59 @@ export interface TicketHistory {
 
 export interface KnowledgeCollection {
   id: string;
+  organization_id?: string;
   name: string;
   description: string;
   status: string;
+  archived_at?: string | null;
+  created_at?: string;
+  updated_at?: string;
 }
 
 export interface DocumentItem {
   id: string;
+  organization_id?: string;
   display_name: string;
   original_filename: string;
   file_extension: string;
   file_size_bytes: number;
   status: string;
-  current_version: number;
-  processing_error: string | null;
+  current_version_id?: string | null;
+  current_version_number: number;
+  error_message: string | null;
+  archived_at?: string | null;
+  created_at?: string;
   updated_at: string;
+}
+
+export interface DocumentVersionItem {
+  id: string;
+  document_id: string;
+  version_number: number;
+  content_checksum: string;
+  file_size_bytes: number;
+  parsing_status: string;
+  indexing_status: string;
+  error_message: string | null;
+  created_at: string;
+}
+
+export interface ProcessingJobItem {
+  id: string;
+  document_id: string;
+  version_id: string;
+  status: string;
+  attempts: number;
+  max_attempts: number;
+  error_message: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface DocumentUploadResponse {
+  document: DocumentItem;
+  version: DocumentVersionItem;
+  job: ProcessingJobItem;
 }
 
 export interface OrgAIConfig {
@@ -205,21 +243,35 @@ export interface OrgAIConfig {
   allow_cloud_fallback: boolean;
 }
 
+export interface RecentActivityItem {
+  id: string;
+  action: string;
+  target_type: string;
+  target_id: string | null;
+  outcome: string;
+  created_at: string;
+}
+
 export interface AnalyticsOverview {
   organization_id: string;
   total_tickets: number;
   open_unresolved_tickets: number;
+  unassigned_tickets: number;
   total_escalations: number;
+  active_conversations: number;
+  handoff_conversations: number;
   tickets_by_status: Record<string, number>;
   tickets_by_priority: Record<string, number>;
   tickets_by_category: Record<string, number>;
   operator_workload: Array<{ assignee_user_id: string | null; ticket_count: number }>;
   total_collections: number;
   documents_by_status: Record<string, number>;
+  failed_documents: number;
   ai_total_requests: number;
   ai_failed_requests: number;
   ai_total_tokens: number;
   ai_avg_latency_ms: number | null;
+  recent_activity: RecentActivityItem[];
 }
 
 export interface IntegrationInstance {

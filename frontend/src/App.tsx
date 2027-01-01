@@ -120,10 +120,28 @@ function WorkspaceShell() {
 
         <main className="content">
           {!activeOrgId ? (
-            <div className="card">Create or join an organization to begin.</div>
+            route === "orgs" ? (
+              <OrganizationsPage orgId="" />
+            ) : (
+              <div className="card">
+                <p style={{ marginTop: 0 }}>Create or join an organization to begin.</p>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() => setRoute("orgs")}
+                >
+                  + {t.navOrgs}
+                </button>
+              </div>
+            )
           ) : (
             <div key={viewKey}>
-              {route === "chat" && <ChatPage orgId={activeOrgId} />}
+              {route === "chat" && (
+                <ChatPage
+                  orgId={activeOrgId}
+                  onOpenTickets={() => setRoute(isOperator ? "inbox" : "my_tickets")}
+                />
+              )}
               {route === "my_tickets" && <CustomerTicketsPage orgId={activeOrgId} />}
               {route === "inbox" && <OperatorInboxPage orgId={activeOrgId} />}
               {route === "dashboard" && <DashboardPage orgId={activeOrgId} />}

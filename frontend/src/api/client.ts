@@ -4,6 +4,8 @@ import type {
   Conversation,
   ConversationMessage,
   DocumentItem,
+  DocumentUploadResponse,
+  DocumentVersionItem,
   HealthResponse,
   IntegrationInstance,
   InvitationCreated,
@@ -11,6 +13,7 @@ import type {
   Membership,
   OrgAIConfig,
   Organization,
+  ProcessingJobItem,
   ReadinessResponse,
   SendMessageResponse,
   Ticket,
@@ -42,6 +45,14 @@ let onUnauthorized: (() => void) | null = null;
 
 export function setAccessToken(token: string | null): void {
   memoryAccessToken = token;
+}
+
+export function getAccessToken(): string | null {
+  return memoryAccessToken;
+}
+
+export function getApiBaseUrl(): string {
+  return API_BASE;
 }
 
 export function setUnauthorizedHandler(handler: (() => void) | null): void {
@@ -145,6 +156,14 @@ export const api = {
       `/api/v1/organizations/${orgId}/conversations/${convId}/messages`,
       { method: "POST", body: JSON.stringify({ message }) },
     ),
+  closeConversation: (orgId: string, convId: string) =>
+    requestJson<Conversation>(`/api/v1/organizations/${orgId}/conversations/${convId}/close`, {
+      method: "POST",
+    }),
+  reopenConversation: (orgId: string, convId: string) =>
+    requestJson<Conversation>(`/api/v1/organizations/${orgId}/conversations/${convId}/reopen`, {
+      method: "POST",
+    }),
 
   // Customer & Operator Tickets (Phase 5 / 5.1)
   listMyTickets: (orgId: string) =>
@@ -212,17 +231,39 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ expected_version: version }),
     }),
-  reopenTicket: (orgId: string, ticketId: string, reason: string) =>
+  reopenTicket: (orgId: string, ticketId: string, reason: string, version?: number) =>
     requestJson<Ticket>(`/api/v1/organizations/${orgId}/tickets/${ticketId}/reopen`, {
       method: "POST",
-      body: JSON.stringify({ reason }),
+      body: JSON.stringify({ reason, expected_version: version }),
+    }),
+  transitionTicketStatus: (
+    orgId: string,
+    ticketId: string,
+    status: string,
+    reason: string,
+    version: number,
+  ) =>
+    requestJson<Ticket>(`/api/v1/organizations/${orgId}/tickets/${ticketId}/status`, {
+      method: "POST",
+      body: JSON.stringify({ status, reason, expected_version: version }),
+    }),
+  updateTicketPriority: (
+    orgId: string,
+    ticketId: string,
+    priority: string,
+    reason: string,
+    version: number,
+  ) =>
+    requestJson<Ticket>(`/api/v1/organizations/${orgId}/tickets/${ticketId}/priority`, {
+      method: "PATCH",
+      body: JSON.stringify({ priority, reason, expected_version: version }),
     }),
 
   // Analytics (Phase 6)
   analyticsOverview: (orgId: string) =>
     requestJson<AnalyticsOverview>(`/api/v1/organizations/${orgId}/analytics/overview`),
 
-  // Knowledge Base & Documents (Phase 2)
+  // Knowledge Base & Documents (Phase 2 / 8)
   listCollections: (orgId: string) =>
     requestJson<{ items: KnowledgeCollection[] }>(`/api/v1/organizations/${orgId}/collections`),
   createCollection: (orgId: string, name: string, description: string) =>
@@ -230,16 +271,68 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ name, description }),
     }),
+  archiveCollection: (orgId: string, collectionId: string) =>
+    requestJson<KnowledgeCollection>(
+      `/api/v1/organizations/${orgId}/collections/${collectionId}/archive`,
+      { method: "POST" },
+    ),
+  listCollectionDocuments: (orgId: string, collectionId: string) =>
+    requestJson<DocumentItem[]>(
+      `/api/v1/organizations/${orgId}/collections/${collectionId}/documents`,
+    ),
+  addDocumentToCollection: (orgId: string, collectionId: string, documentId: string) =>
+    requestJson<{ collection_id: string; document_id: string }>(
+      `/api/v1/organizations/${orgId}/collections/${collectionId}/documents`,
+      { method: "POST", body: JSON.stringify({ document_id: documentId }) },
+    ),
+  removeDocumentFromCollection: (orgId: string, collectionId: string, documentId: string) =>
+    requestJson<void>(
+      `/api/v1/organizations/${orgId}/collections/${collectionId}/documents/${documentId}`,
+      { method: "DELETE" },
+    ),
   listDocuments: (orgId: string) =>
     requestJson<{ items: DocumentItem[] }>(`/api/v1/organizations/${orgId}/documents`),
-  uploadDocument: (orgId: string, file: File) => {
+  uploadDocument: (orgId: string, file: File, displayName?: string) => {
     const form = new FormData();
     form.append("file", file);
-    return requestJson<DocumentItem>(`/api/v1/organizations/${orgId}/documents`, {
-      method: "POST",
-      body: form,
-    });
+    const qs = displayName ? `?display_name=${encodeURIComponent(displayName)}` : "";
+    return requestJson<DocumentUploadResponse>(
+      `/api/v1/organizations/${orgId}/documents${qs}`,
+      {
+        method: "POST",
+        body: form,
+      },
+    );
   },
+  uploadDocumentVersion: (orgId: string, documentId: string, file: File) => {
+    const form = new FormData();
+    form.append("file", file);
+    return requestJson<DocumentUploadResponse>(
+      `/api/v1/organizations/${orgId}/documents/${documentId}/versions`,
+      { method: "POST", body: form },
+    );
+  },
+  listDocumentVersions: (orgId: string, documentId: string) =>
+    requestJson<DocumentVersionItem[]>(
+      `/api/v1/organizations/${orgId}/documents/${documentId}/versions`,
+    ),
+  listDocumentJobs: (orgId: string, documentId: string) =>
+    requestJson<ProcessingJobItem[]>(
+      `/api/v1/organizations/${orgId}/documents/${documentId}/jobs`,
+    ),
+  retryDocumentJob: (orgId: string, documentId: string, jobId: string) =>
+    requestJson<ProcessingJobItem>(
+      `/api/v1/organizations/${orgId}/documents/${documentId}/jobs/${jobId}/retry`,
+      { method: "POST" },
+    ),
+  archiveDocument: (orgId: string, documentId: string) =>
+    requestJson<DocumentItem>(`/api/v1/organizations/${orgId}/documents/${documentId}/archive`, {
+      method: "POST",
+    }),
+  deleteDocument: (orgId: string, documentId: string) =>
+    requestJson<void>(`/api/v1/organizations/${orgId}/documents/${documentId}`, {
+      method: "DELETE",
+    }),
 
   // AI Configuration (Phase 3)
   getAIConfig: (orgId: string) =>

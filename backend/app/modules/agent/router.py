@@ -5,8 +5,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.core.errors import NotFoundError
-from app.core.types import ConversationStatus
+from app.core.errors import ForbiddenError, NotFoundError
+from app.core.types import AuditOutcome, ConversationStatus
 from app.modules.agent.models import AgentExecution, Conversation, ConversationMessage
 from app.modules.agent.schemas import (
     AgentExecutionResponse,
@@ -17,13 +17,15 @@ from app.modules.agent.schemas import (
     SendMessageResponse,
 )
 from app.modules.agent.service import SupportAgentService
+from app.modules.audit.service import AuditService
 from app.modules.knowledge.models import KnowledgeCollection
 from app.modules.knowledge.retrieval import HybridRetrievalService
 from app.modules.organizations.dependencies import OrgAccessContext, require_org_permission
-from app.modules.organizations.permissions import Permission
+from app.modules.organizations.permissions import Permission, has_permission
 from app.modules.providers.router_service import ModelRouterService
 
 router = APIRouter(prefix="/organizations/{org_id}/conversations", tags=["agent"])
+_audit = AuditService()
 
 
 def _get_agent_service(request: Request) -> SupportAgentService:
@@ -194,6 +196,84 @@ def send_message(
         handoff_ticket_created=bool(handoff.get("handoff_ticket_created", False)),
         ticket_creation_status=handoff.get("ticket_creation_status"),  # type: ignore[arg-type]
     )
+
+
+@router.post(
+    "/{conversation_id}/close",
+    response_model=ConversationResponse,
+    summary="Close a conversation (owner or support operator)",
+)
+def close_conversation(
+    conversation_id: str,
+    ctx: OrgAccessContext = Depends(require_org_permission(Permission.RETRIEVAL_QUERY)),
+    db: Session = Depends(get_db),
+) -> ConversationResponse:
+    conv = db.execute(
+        select(Conversation).where(
+            Conversation.id == conversation_id,
+            Conversation.organization_id == ctx.organization.id,
+        )
+    ).scalar_one_or_none()
+    if conv is None:
+        raise NotFoundError("Conversation not found.", code="conversation_not_found")
+    if conv.owner_user_id != ctx.user.id and not has_permission(ctx.role, Permission.TICKET_MANAGE):
+        raise ForbiddenError(
+            "Only the conversation owner or a support operator may close this conversation.",
+            code="conversation_access_denied",
+        )
+    conv.status = ConversationStatus.CLOSED.value
+    _audit.record(
+        db,
+        action="conversation.closed",
+        target_type="conversation",
+        target_id=conv.id,
+        organization_id=ctx.organization.id,
+        actor_user_id=ctx.user.id,
+        actor_email=ctx.user.email,
+        outcome=AuditOutcome.SUCCESS,
+    )
+    db.flush()
+    db.commit()
+    return ConversationResponse.model_validate(conv, from_attributes=True)
+
+
+@router.post(
+    "/{conversation_id}/reopen",
+    response_model=ConversationResponse,
+    summary="Reopen a closed conversation (owner or support operator)",
+)
+def reopen_conversation(
+    conversation_id: str,
+    ctx: OrgAccessContext = Depends(require_org_permission(Permission.RETRIEVAL_QUERY)),
+    db: Session = Depends(get_db),
+) -> ConversationResponse:
+    conv = db.execute(
+        select(Conversation).where(
+            Conversation.id == conversation_id,
+            Conversation.organization_id == ctx.organization.id,
+        )
+    ).scalar_one_or_none()
+    if conv is None:
+        raise NotFoundError("Conversation not found.", code="conversation_not_found")
+    if conv.owner_user_id != ctx.user.id and not has_permission(ctx.role, Permission.TICKET_MANAGE):
+        raise ForbiddenError(
+            "Only the conversation owner or a support operator may reopen this conversation.",
+            code="conversation_access_denied",
+        )
+    conv.status = ConversationStatus.OPEN.value
+    _audit.record(
+        db,
+        action="conversation.reopened",
+        target_type="conversation",
+        target_id=conv.id,
+        organization_id=ctx.organization.id,
+        actor_user_id=ctx.user.id,
+        actor_email=ctx.user.email,
+        outcome=AuditOutcome.SUCCESS,
+    )
+    db.flush()
+    db.commit()
+    return ConversationResponse.model_validate(conv, from_attributes=True)
 
 
 @router.get(

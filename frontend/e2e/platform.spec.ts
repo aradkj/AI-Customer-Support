@@ -17,10 +17,14 @@ test("end-to-end auth, org isolation, ticketing, internal notes, integrations & 
 
   await expect(page.getByText("Create or join an organization to begin.")).toBeVisible();
 
-  // Navigate to Organizations? Org selector needs first org — create via API in browser context?
-  // No: use the Organizations nav button which is visible even before creating first org.
+  // Create first organization directly through the UI (zero-org onboarding)
   await page.getByRole("button", { name: "Organizations" }).click();
-  // Create org via real backend API when no org exists yet, then reload selector
+  await page.getByLabel("Name").fill(`Org One ${suffix}`);
+  await page.getByLabel("Slug").fill(`org-one-${suffix}`);
+  await page.getByRole("button", { name: "+ Create Org" }).click();
+  await expect(page.getByLabel("Organization")).toBeVisible();
+
+  // Create second organization via API to test tenant isolation switch
   const createdOrg1 = await page.request.post("http://127.0.0.1:8000/api/v1/auth/login", {
     data: { email, password },
   });
@@ -28,11 +32,12 @@ test("end-to-end auth, org isolation, ticketing, internal notes, integrations & 
   const authJson = (await createdOrg1.json()) as { access_token: string };
   const headers = { Authorization: `Bearer ${authJson.access_token}` };
 
-  const org1Res = await page.request.post("http://127.0.0.1:8000/api/v1/organizations", {
+  const orgsRes = await page.request.get("http://127.0.0.1:8000/api/v1/organizations", {
     headers,
-    data: { name: `Org One ${suffix}`, slug: `org-one-${suffix}` },
   });
-  expect(org1Res.ok()).toBeTruthy();
+  expect(orgsRes.ok()).toBeTruthy();
+  const org1Id = ((await orgsRes.json()) as { items: Array<{ id: string }> }).items[0].id;
+
   const org2Res = await page.request.post("http://127.0.0.1:8000/api/v1/organizations", {
     headers,
     data: { name: `Org Two ${suffix}`, slug: `org-two-${suffix}` },
@@ -40,7 +45,6 @@ test("end-to-end auth, org isolation, ticketing, internal notes, integrations & 
   expect(org2Res.ok()).toBeTruthy();
 
   // Re-login so AuthOrgContext loads both real orgs
-  const org1Json = (await org1Res.json()) as { id: string };
   const org2Json = (await org2Res.json()) as { id: string };
   await page.getByRole("button", { name: "Sign Out" }).click();
   await page.getByLabel("Email").fill(email);
@@ -48,7 +52,7 @@ test("end-to-end auth, org isolation, ticketing, internal notes, integrations & 
   await page.getByRole("button", { name: "Sign In" }).click();
   await expect(page.getByLabel("Organization")).toBeVisible();
   // Explicitly select Org One (list_accessible_organizations orders by created_at DESC)
-  await page.getByLabel("Organization").selectOption(org1Json.id);
+  await page.getByLabel("Organization").selectOption(org1Id);
 
   // B. Customer Support Chat: create conversation & send message
   await page.getByRole("button", { name: "Support Chat" }).click();
@@ -71,6 +75,31 @@ test("end-to-end auth, org isolation, ticketing, internal notes, integrations & 
   await page.getByPlaceholder(/Customer-visible reply/i).fill("E2E_PUBLIC_REPLY");
   await page.getByRole("button", { name: "Send" }).click();
   await expect(page.getByText("E2E_PUBLIC_REPLY")).toBeVisible();
+
+  // Escalate with custom reason & verify Activity Timeline
+  await page.getByPlaceholder("Escalation reason...").fill("E2E Tier 2 Review");
+  await page.getByRole("button", { name: "Escalate" }).click();
+  await expect(page.getByText("Activity Timeline")).toBeVisible();
+  await expect(page.getByText(/E2E Tier 2 Review/)).toBeVisible();
+
+  // Dashboard: live KPIs & System Readiness panel
+  await page.getByRole("button", { name: "Dashboard" }).click();
+  await expect(page.getByText("System Readiness")).toBeVisible();
+  await expect(page.getByText("Recent Activity")).toBeVisible();
+  await expect(page.getByText("Operator Workload")).toBeVisible();
+
+  // Knowledge Base: create collection & upload document, confirm real version v1
+  await page.getByRole("button", { name: "Knowledge Base" }).click();
+  await page.getByPlaceholder("Collection name").fill("E2E Policies");
+  await page.getByRole("button", { name: "+ Add" }).click();
+  await expect(page.getByRole("button", { name: "E2E Policies" })).toBeVisible();
+  await page.getByLabel("Upload document file").setInputFiles({
+    name: "refund-policy.md",
+    mimeType: "text/markdown",
+    buffer: Buffer.from("# Refund Policy\nFull refund within 30 days.\n"),
+  });
+  await expect(page.getByRole("cell", { name: "v1" })).toBeVisible();
+  await expect(page.getByText("vundefined")).toHaveCount(0);
 
   // Verify internal note NEVER appears in Customer Tickets portal
   await page.getByRole("button", { name: "My Tickets" }).click();
