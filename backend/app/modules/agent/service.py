@@ -1,6 +1,7 @@
 """SupportAgentService orchestrating authz, bounded memory, LangGraph, persistence & audit."""
 
 import math
+import re
 import time
 
 from sqlalchemy import select
@@ -24,21 +25,56 @@ from app.modules.tickets.service import TicketService, map_agent_outcome_to_hand
 
 _MAX_DIAG_ITEMS = 50
 _MAX_ISSUE_LEN = 128
-_MAX_REASON_LEN = 200
+_MAX_REASON_LEN = 128
 _MAX_META_STR_LEN = 64
 _MAX_SAFE_INT = 1_000_000_000
+_SAFE_ID_RE = re.compile(r"^[A-Za-z0-9_:\-.]{1,128}$")
+_SAFE_CODE_RE = re.compile(r"^[A-Za-z0-9_:\-./]{1,128}$")
 _ALLOWED_QUARANTINE_KEYS: frozenset[str] = frozenset(
     {"chunk_id", "citation_id", "document_id", "reason", "pattern_count"}
 )
 _ALLOWED_QUARANTINE_REASONS: frozenset[str] = frozenset(
     {"indirect_prompt_injection", "quarantined"}
 )
-_ALLOWED_CLAIM_RESULT_KEYS: frozenset[str] = frozenset(
-    {"claim", "citation_ids", "supported", "issues", "response_span"}
-)
-_ALLOWED_CONFLICT_KEYS: frozenset[str] = frozenset(
-    {"attribute", "values", "chunk_ids", "explanation"}
-)
+
+
+def _strict_bool_flag(
+    raw: object, *, field_present: bool, fail_closed_on_malformed: bool = True
+) -> tuple[bool, bool]:
+    """Strictly validate a boolean field without using generic ``bool()``.
+
+    Returns ``(value, is_malformed)``.
+    - Absent field -> ``(False, False)``
+    - Actual ``bool`` -> ``(raw, False)``
+    - Present non-bool (e.g. ``"false"``, ``0``, ``1``, ``None``) ->
+      ``(fail_closed_on_malformed, True)``
+    """
+    if not field_present:
+        return False, False
+    if isinstance(raw, bool):
+        return raw, False
+    return fail_closed_on_malformed, True
+
+
+def _sanitize_code(raw: str) -> str:
+    cleaned = raw.strip()
+    if not cleaned:
+        return "redacted_reason"
+    if _SAFE_CODE_RE.match(cleaned):
+        return cleaned[:_MAX_ISSUE_LEN]
+    # Preserve safe machine prefix before ':' while redacting any free-text suffix.
+    if ":" in cleaned:
+        prefix = cleaned.split(":", 1)[0].strip()
+        if prefix and _SAFE_CODE_RE.match(prefix):
+            return f"{prefix[:64]}:redacted"
+    return "redacted_reason"
+
+
+def _safe_id(raw: object) -> str | None:
+    if not isinstance(raw, str):
+        return None
+    cleaned = raw.strip()
+    return cleaned if _SAFE_ID_RE.match(cleaned) else None
 
 
 def _safe_str_list(
@@ -47,7 +83,9 @@ def _safe_str_list(
     if not isinstance(raw, (list, tuple)):
         return []
     return [
-        item.strip()[:max_len] for item in raw[:max_items] if isinstance(item, str) and item.strip()
+        _sanitize_code(item)[:max_len]
+        for item in raw[:max_items]
+        if isinstance(item, str) and item.strip()
     ]
 
 
@@ -71,14 +109,14 @@ def _validate_verification_issues(
         if not isinstance(item, str) or not item.strip():
             meta_errors.append("invalid_verification_issue_entry")
             continue
-        valid.append(item.strip()[:_MAX_ISSUE_LEN])
+        valid.append(_sanitize_code(item))
     return list(dict.fromkeys(valid)), list(dict.fromkeys(meta_errors))
 
 
 def _safe_quarantined_chunks(
     raw: object, *, max_items: int = _MAX_DIAG_ITEMS
 ) -> list[dict[str, object]]:
-    """Keep only bounded, non-content metadata fields from ``quarantined_chunks``."""
+    """Keep only bounded, validated, non-content metadata from ``quarantined_chunks``."""
     if not isinstance(raw, (list, tuple)):
         return []
     out: list[dict[str, object]] = []
@@ -91,12 +129,15 @@ def _safe_quarantined_chunks(
                 continue
             v = entry[k]
             if k == "reason":
-                if isinstance(v, str) and v in _ALLOWED_QUARANTINE_REASONS:
-                    cleaned[k] = v
-                else:
-                    cleaned[k] = "quarantined"
-            elif isinstance(v, str):
-                cleaned[k] = v.strip()[:_MAX_REASON_LEN]
+                cleaned[k] = (
+                    v
+                    if (isinstance(v, str) and v in _ALLOWED_QUARANTINE_REASONS)
+                    else "quarantined"
+                )
+            elif k in {"chunk_id", "citation_id", "document_id"}:
+                safe_id = _safe_id(v)
+                if safe_id is not None:
+                    cleaned[k] = safe_id
             elif isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= _MAX_SAFE_INT:
                 cleaned[k] = v
         if cleaned:
@@ -107,7 +148,7 @@ def _safe_quarantined_chunks(
 def _safe_claim_verification_results(
     raw: object, *, max_items: int = _MAX_DIAG_ITEMS
 ) -> list[dict[str, object]]:
-    """Recursively sanitize ``claim_verification_results`` with strict key/type allowlists."""
+    """Persist only machine-safe claim verification metadata (omits raw claim/span free text)."""
     if not isinstance(raw, (list, tuple)):
         return []
     out: list[dict[str, object]] = []
@@ -118,20 +159,20 @@ def _safe_claim_verification_results(
         if isinstance(entry.get("supported"), bool):
             cleaned["supported"] = entry["supported"]
         if isinstance(entry.get("citation_ids"), (list, tuple)):
-            cleaned["citation_ids"] = _safe_str_list(entry["citation_ids"], max_len=128)
+            cleaned["citation_ids"] = [
+                sid
+                for rc in entry["citation_ids"][:_MAX_DIAG_ITEMS]
+                if (sid := _safe_id(rc)) is not None
+            ]
         if isinstance(entry.get("issues"), (list, tuple)):
             cleaned["issues"] = _safe_str_list(entry["issues"], max_len=_MAX_ISSUE_LEN)
-        if isinstance(entry.get("claim"), str) and entry["claim"].strip():
-            cleaned["claim"] = entry["claim"].strip()[:_MAX_REASON_LEN]
-        if isinstance(entry.get("response_span"), str) and entry["response_span"].strip():
-            cleaned["response_span"] = entry["response_span"].strip()[:_MAX_REASON_LEN]
         if cleaned:
             out.append(cleaned)
     return out
 
 
 def _safe_conflicts(raw: object, *, max_items: int = _MAX_DIAG_ITEMS) -> list[dict[str, object]]:
-    """Recursively sanitize ``conflicts`` with strict key/type allowlists."""
+    """Persist only machine-safe conflict metadata (omits free-text explanation/values)."""
     if not isinstance(raw, (list, tuple)):
         return []
     out: list[dict[str, object]] = []
@@ -139,14 +180,17 @@ def _safe_conflicts(raw: object, *, max_items: int = _MAX_DIAG_ITEMS) -> list[di
         if not isinstance(entry, dict):
             continue
         cleaned: dict[str, object] = {}
-        if isinstance(entry.get("attribute"), str) and entry["attribute"].strip():
-            cleaned["attribute"] = entry["attribute"].strip()[:_MAX_META_STR_LEN]
+        attr = entry.get("attribute")
+        if isinstance(attr, str) and _SAFE_CODE_RE.match(attr.strip()):
+            cleaned["attribute"] = attr.strip()[:_MAX_META_STR_LEN]
         if isinstance(entry.get("values"), (list, tuple)):
-            cleaned["values"] = _safe_str_list(entry["values"], max_len=_MAX_META_STR_LEN)
+            cleaned["value_count"] = min(len(entry["values"]), _MAX_DIAG_ITEMS)
         if isinstance(entry.get("chunk_ids"), (list, tuple)):
-            cleaned["chunk_ids"] = _safe_str_list(entry["chunk_ids"], max_len=128)
-        if isinstance(entry.get("explanation"), str) and entry["explanation"].strip():
-            cleaned["explanation"] = entry["explanation"].strip()[:_MAX_REASON_LEN]
+            cleaned["chunk_ids"] = [
+                sid
+                for rc in entry["chunk_ids"][:_MAX_DIAG_ITEMS]
+                if (sid := _safe_id(rc)) is not None
+            ]
         if cleaned:
             out.append(cleaned)
     return out
@@ -480,8 +524,30 @@ class SupportAgentService:
             org_id,
             outcome=raw_outcome,
         )
-        # Phases 7.5.3–7.5.5: An ANSWERED outcome requires EXPLICIT verifier attestation
-        # (verification_passed is True) and zero failed/malformed verification metadata.
+        safe_prompt_inj, prompt_inj_bad = _strict_bool_flag(
+            final_state.get("prompt_injection_detected"),
+            field_present=("prompt_injection_detected" in final_state),
+            fail_closed_on_malformed=True,
+        )
+        safe_indirect_inj, indirect_inj_bad = _strict_bool_flag(
+            final_state.get("indirect_injection_detected"),
+            field_present=("indirect_injection_detected" in final_state),
+            fail_closed_on_malformed=True,
+        )
+        safe_handoff_flag, handoff_flag_bad = _strict_bool_flag(
+            final_state.get("handoff_recommended"),
+            field_present=("handoff_recommended" in final_state),
+            fail_closed_on_malformed=True,
+        )
+        bool_meta_errors: list[str] = []
+        if prompt_inj_bad:
+            bool_meta_errors.append("malformed_prompt_injection_flag")
+        if indirect_inj_bad:
+            bool_meta_errors.append("malformed_indirect_injection_flag")
+        if handoff_flag_bad:
+            bool_meta_errors.append("malformed_handoff_flag")
+        # Phases 7.5.3–7.5.6: An ANSWERED outcome requires EXPLICIT verifier attestation
+        # (verification_passed is True) and zero failed/malformed verification/boolean metadata.
         if raw_outcome == AgentOutcome.ANSWERED.value and atomic_ok:
             vp = final_state.get("verification_passed")
             if vp is False:
@@ -496,6 +562,10 @@ class SupportAgentService:
                 atomic_ok = False
                 safe_citations = []
                 atomic_issues = [*atomic_issues, *ver_meta_errors]
+            if bool_meta_errors:
+                atomic_ok = False
+                safe_citations = []
+                atomic_issues = [*atomic_issues, *bool_meta_errors]
             if raw_ver_issues:
                 atomic_ok = False
                 safe_citations = []
@@ -512,10 +582,7 @@ class SupportAgentService:
         )
         # Phase 7.5.3: Keep handoff_recommended consistent with HANDOFF_RECOMMENDED outcome.
         persisted_handoff = (
-            (
-                bool(final_state.get("handoff_recommended"))
-                or persisted_outcome == AgentOutcome.HANDOFF_RECOMMENDED.value
-            )
+            (safe_handoff_flag or persisted_outcome == AgentOutcome.HANDOFF_RECOMMENDED.value)
             if atomic_ok
             else True
         )
@@ -533,7 +600,7 @@ class SupportAgentService:
             else f"verification_failed: {', '.join(atomic_issues)}"
         )
         persisted_verification_issues = list(
-            dict.fromkeys([*raw_ver_issues, *ver_meta_errors, *atomic_issues])
+            dict.fromkeys([*raw_ver_issues, *ver_meta_errors, *bool_meta_errors, *atomic_issues])
         )
         assistant_msg = ConversationMessage(
             organization_id=org_id,
@@ -562,7 +629,7 @@ class SupportAgentService:
             evidence_outcome=_safe_short_str(
                 final_state.get("evidence_outcome"), default="insufficient"
             ),
-            prompt_injection_detected=bool(final_state.get("prompt_injection_detected")),
+            prompt_injection_detected=safe_prompt_inj,
             handoff_recommended=persisted_handoff,
             handoff_reason=_safe_optional_short_str(persisted_handoff_reason, max_len=200),
             abstention_reason=_safe_optional_short_str(persisted_abstention_reason, max_len=500),
@@ -573,7 +640,7 @@ class SupportAgentService:
                 "risk_reasons": _safe_str_list(final_state.get("risk_reasons")),
                 "evidence_reasons": _safe_str_list(final_state.get("evidence_reasons")),
                 "retrieved_evidence_count": safe_retrieved_count,
-                "indirect_injection_detected": bool(final_state.get("indirect_injection_detected")),
+                "indirect_injection_detected": safe_indirect_inj,
                 "quarantined_chunks": safe_quarantined,
                 "claim_verification_results": safe_claim_results,
                 "verification_issues": persisted_verification_issues,
@@ -609,7 +676,7 @@ class SupportAgentService:
                 "risk_decision": execution.risk_decision,
                 "evidence_outcome": execution.evidence_outcome,
                 "prompt_injection_detected": execution.prompt_injection_detected,
-                "indirect_injection_detected": bool(final_state.get("indirect_injection_detected")),
+                "indirect_injection_detected": safe_indirect_inj,
                 "quarantined_chunk_count": len(safe_quarantined),
                 "handoff_recommended": execution.handoff_recommended,
             },
