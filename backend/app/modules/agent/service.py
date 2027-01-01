@@ -28,8 +28,132 @@ _MAX_ISSUE_LEN = 128
 _MAX_REASON_LEN = 128
 _MAX_META_STR_LEN = 64
 _MAX_SAFE_INT = 1_000_000_000
-_SAFE_ID_RE = re.compile(r"^[A-Za-z0-9_:\-.]{1,128}$")
-_SAFE_CODE_RE = re.compile(r"^[A-Za-z0-9_:\-./]{1,128}$")
+_UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+_CITATION_ID_RE = re.compile(r"^cit:[a-z0-9][a-z0-9_\-.]{0,47}:[a-z0-9][a-z0-9_\-.]{0,47}$")
+_SHORT_ID_RE = re.compile(r"^[a-z0-9][a-z0-9\-.]{0,23}$")
+_KNOWN_REASON_CODES: frozenset[str] = frozenset(
+    {
+        # classifier.py
+        "direct_prompt_injection_detected",
+        "sensitive_credential_or_payment_data_detected",
+        "high_risk_legal_or_security_keyword",
+        "explicit_human_agent_request",
+        "financial_refund_or_cancellation_request",
+        "customer_complaint_requires_review",
+        # evidence.py
+        "all_evidence_quarantined_indirect_injection",
+        "insufficient_supporting_evidence",
+        "conflicting_active_sources",
+        "outdated_document_version",
+        "claim_negation_mismatch",
+        "claim_not_grounded_in_cited_evidence",
+        "missing_claim_span",
+        "malformed_claim_span",
+        "duplicate_claim_span",
+        "claim_span_not_in_response",
+        "overlapping_claim_span",
+        "false_action_completion_claim",
+        "missing_citation_references",
+        "malformed_material_claim",
+        "empty_material_claim",
+        "claim_text_span_mismatch",
+        "unsupported_material_claim",
+        "missing_claim_coverage",
+        "empty_response",
+        "missing_evidence_records",
+        "malformed_material_claims",
+        # graph.py
+        "malformed_evidence_items",
+        "malformed_evidence_entry",
+        "missing_or_invalid_citation_id",
+        "invalid_evidence_organization_id",
+        "duplicate_evidence_citation_id",
+        "malformed_quarantine_state",
+        "malformed_quarantine_entry",
+        "invalid_quarantine_citation_id",
+        "duplicate_quarantine_citation_id",
+        "malformed_reference_list",
+        "empty_reference_list",
+        "invalid_reference_entry",
+        "duplicate_reference_id",
+        "dropped_invalid_citation_id",
+        "dropped_invalid_organization_id",
+        "dropped_duplicate_citation_id",
+        "quarantined_referenced_citation",
+        "ineligible_referenced_citation",
+        "missing_draft",
+        "invalid_structured_output",
+        "risk_policy_refusal",
+        "human_review_required",
+        "ambiguous_intent",
+        "no_relevant_chunks",
+        "low_score",
+        "insufficient_evidence",
+        # provider errors
+        "provider_timeout",
+        "provider_unavailable",
+        "provider_rate_limit",
+        "provider_auth_error",
+        "provider_bad_request",
+        "provider_error",
+        # service.py persistence boundary
+        "invalid_or_unknown_outcome",
+        "missing_final_citations",
+        "malformed_final_citations",
+        "malformed_final_citation_entry",
+        "invalid_final_citation_id",
+        "invalid_final_citation_organization_id",
+        "duplicate_final_citation_id",
+        "verification_failed_flag",
+        "missing_or_invalid_verification_passed",
+        "verification_issues_present",
+        "malformed_verification_issues",
+        "invalid_verification_issue_entry",
+        "malformed_prompt_injection_flag",
+        "malformed_indirect_injection_flag",
+        "malformed_handoff_flag",
+        # conflict attributes
+        "refund_days",
+        "return_days",
+        "warranty_days",
+        "cancellation_days",
+        "policy_window",
+        "price",
+        "percentage",
+        # fallback marker
+        "redacted_reason",
+    }
+)
+_KNOWN_REASON_PREFIXES: frozenset[str] = frozenset(
+    {
+        "uncovered_factual_unit",
+        "indirect_injection_quarantined",
+        "unsupported_numeric_value",
+        "unsupported_response_numeric_value",
+        "unsupported_guarantee_term",
+        "unsupported_response_guarantee_term",
+        "claim_cites_quarantined_evidence",
+        "fabricated_citation",
+        "missing_evidence_record",
+        "unsupported_claim_citation",
+        "claim_citation_not_in_referenced_set",
+        "claim_cites_outdated_version",
+        "duplicate_final_citation_id",
+        "missing_citation_organization_id",
+        "empty_or_invalid_citation_organization_id",
+        "foreign_citation_organization_id",
+        "quarantined_final_citation",
+        "ineligible_final_citation",
+        "duplicate_claim_citation_id",
+        "claim_cites_quarantined_citation",
+        "claim_cites_ineligible_citation",
+        "final_citation_unbacked_by_supported_claim",
+        "unreferenced_final_citation",
+        "quarantined_referenced_citation",
+        "ineligible_referenced_citation",
+        "retrieval_error",
+    }
+)
 _ALLOWED_QUARANTINE_KEYS: frozenset[str] = frozenset(
     {"chunk_id", "citation_id", "document_id", "reason", "pattern_count"}
 )
@@ -57,24 +181,34 @@ def _strict_bool_flag(
 
 
 def _sanitize_code(raw: str) -> str:
+    """Semantically allowlist machine-generated reason/issue codes (Phase 7.5.7).
+
+    Never accepts arbitrary strings merely because they match a character regex.
+    Dynamic-suffix codes from ``_KNOWN_REASON_PREFIXES`` are normalized to
+    ``<known_prefix>:redacted`` so untrusted suffixes cannot persist.
+    """
     cleaned = raw.strip()
     if not cleaned:
         return "redacted_reason"
-    if _SAFE_CODE_RE.match(cleaned):
-        return cleaned[:_MAX_ISSUE_LEN]
-    # Preserve safe machine prefix before ':' while redacting any free-text suffix.
+    if cleaned in _KNOWN_REASON_CODES:
+        return cleaned
     if ":" in cleaned:
         prefix = cleaned.split(":", 1)[0].strip()
-        if prefix and _SAFE_CODE_RE.match(prefix):
-            return f"{prefix[:64]}:redacted"
+        if prefix in _KNOWN_REASON_PREFIXES:
+            return f"{prefix}:redacted"
     return "redacted_reason"
 
 
 def _safe_id(raw: object) -> str | None:
+    """Validate diagnostic identifier against actual repo ID contracts."""
     if not isinstance(raw, str):
         return None
     cleaned = raw.strip()
-    return cleaned if _SAFE_ID_RE.match(cleaned) else None
+    if not cleaned:
+        return None
+    if _UUID_RE.match(cleaned) or _CITATION_ID_RE.match(cleaned) or _SHORT_ID_RE.match(cleaned):
+        return cleaned
+    return None
 
 
 def _safe_str_list(
@@ -181,8 +315,8 @@ def _safe_conflicts(raw: object, *, max_items: int = _MAX_DIAG_ITEMS) -> list[di
             continue
         cleaned: dict[str, object] = {}
         attr = entry.get("attribute")
-        if isinstance(attr, str) and _SAFE_CODE_RE.match(attr.strip()):
-            cleaned["attribute"] = attr.strip()[:_MAX_META_STR_LEN]
+        if isinstance(attr, str) and attr.strip() in _KNOWN_REASON_CODES:
+            cleaned["attribute"] = attr.strip()
         if isinstance(entry.get("values"), (list, tuple)):
             cleaned["value_count"] = min(len(entry["values"]), _MAX_DIAG_ITEMS)
         if isinstance(entry.get("chunk_ids"), (list, tuple)):
