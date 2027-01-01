@@ -198,4 +198,4 @@ def test_known_codes_prefixed_codes_and_real_uuid_identifiers_preserved() -> Non
     assert q["document_id"] == UUID_DOC
     assert q["reason"] == "indirect_prompt_injection"
     cr = ex.diagnostics_json["claim_verification_results"][0]
-    assert cr["citation_ids"] == [cit_id, "cit-refund-30"]
+    assert cr["citation_ids"] == [cit_id]

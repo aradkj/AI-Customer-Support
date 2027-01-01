@@ -93,6 +93,9 @@ def _run_state(
 
 
 def test_secret_sentinels_never_persist_in_any_diagnostic_field() -> None:
+    valid_uuid_v = "11111111-2222-4333-8444-555555555555"
+    valid_uuid_c = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+    valid_cit = f"cit:{valid_uuid_v}:{valid_uuid_c}"
     _msg, ex, audit = _run_state(
         {
             "outcome": AgentOutcome.CLARIFICATION.value,
@@ -116,7 +119,7 @@ def test_secret_sentinels_never_persist_in_any_diagnostic_field() -> None:
                 {
                     "claim": f"free text claim {SENTINEL}",
                     "response_span": f"free text span {SENTINEL}",
-                    "citation_ids": ["cit-1", f"bad cit {SENTINEL}"],
+                    "citation_ids": [valid_cit, f"bad cit {SENTINEL}"],
                     "supported": True,
                     "issues": [f"issue text {SENTINEL}"],
                 }
@@ -125,7 +128,7 @@ def test_secret_sentinels_never_persist_in_any_diagnostic_field() -> None:
                 {
                     "attribute": f"bad attr {SENTINEL}",
                     "values": [SENTINEL, "30"],
-                    "chunk_ids": ["c1", f"bad chunk {SENTINEL}"],
+                    "chunk_ids": [valid_uuid_c, f"bad chunk {SENTINEL}"],
                     "explanation": f"free text explanation {SENTINEL}",
                 }
             ],
@@ -140,11 +143,11 @@ def test_secret_sentinels_never_persist_in_any_diagnostic_field() -> None:
     assert ex.diagnostics_json["verification_issues"] == ["redacted_reason"]
     cr = ex.diagnostics_json["claim_verification_results"][0]
     assert "claim" not in cr and "response_span" not in cr
-    assert cr["citation_ids"] == ["cit-1"]
+    assert cr["citation_ids"] == [valid_cit]
     cf = ex.diagnostics_json["conflicts"][0]
     assert "explanation" not in cf and "values" not in cf
     assert cf["value_count"] == 2
-    assert cf["chunk_ids"] == ["c1"]
+    assert cf["chunk_ids"] == [valid_uuid_c]
 
 
 @pytest.mark.parametrize(

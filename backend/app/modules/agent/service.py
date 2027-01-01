@@ -1,8 +1,8 @@
 """SupportAgentService orchestrating authz, bounded memory, LangGraph, persistence & audit."""
 
 import math
-import re
 import time
+import uuid
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -28,9 +28,6 @@ _MAX_ISSUE_LEN = 128
 _MAX_REASON_LEN = 128
 _MAX_META_STR_LEN = 64
 _MAX_SAFE_INT = 1_000_000_000
-_UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
-_CITATION_ID_RE = re.compile(r"^cit:[a-z0-9][a-z0-9_\-.]{0,47}:[a-z0-9][a-z0-9_\-.]{0,47}$")
-_SHORT_ID_RE = re.compile(r"^[a-z0-9][a-z0-9\-.]{0,23}$")
 _KNOWN_REASON_CODES: frozenset[str] = frozenset(
     {
         # classifier.py
@@ -199,16 +196,29 @@ def _sanitize_code(raw: str) -> str:
     return "redacted_reason"
 
 
-def _safe_id(raw: object) -> str | None:
-    """Validate diagnostic identifier against actual repo ID contracts."""
+def _safe_uuid_id(raw: object) -> str | None:
+    """Validate canonical lowercase RFC 4122 UUIDv4 (authoritative DB PK contract)."""
+    if not isinstance(raw, str) or len(raw) != 36:
+        return None
+    try:
+        parsed = uuid.UUID(raw)
+    except ValueError:
+        return None
+    if parsed.version != 4 or parsed.variant != uuid.RFC_4122:
+        return None
+    return raw if str(parsed) == raw else None
+
+
+def _safe_citation_id(raw: object) -> str | None:
+    """Validate canonical ``cit:<uuid4_version_id>:<uuid4_chunk_id>`` reference."""
     if not isinstance(raw, str):
         return None
-    cleaned = raw.strip()
-    if not cleaned:
+    parts = raw.split(":")
+    if len(parts) != 3 or parts[0] != "cit":
         return None
-    if _UUID_RE.match(cleaned) or _CITATION_ID_RE.match(cleaned) or _SHORT_ID_RE.match(cleaned):
-        return cleaned
-    return None
+    if _safe_uuid_id(parts[1]) is None or _safe_uuid_id(parts[2]) is None:
+        return None
+    return raw
 
 
 def _safe_str_list(
@@ -268,10 +278,14 @@ def _safe_quarantined_chunks(
                     if (isinstance(v, str) and v in _ALLOWED_QUARANTINE_REASONS)
                     else "quarantined"
                 )
-            elif k in {"chunk_id", "citation_id", "document_id"}:
-                safe_id = _safe_id(v)
+            elif k in {"chunk_id", "document_id"}:
+                safe_id = _safe_uuid_id(v)
                 if safe_id is not None:
                     cleaned[k] = safe_id
+            elif k == "citation_id":
+                safe_cit = _safe_citation_id(v)
+                if safe_cit is not None:
+                    cleaned[k] = safe_cit
             elif isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= _MAX_SAFE_INT:
                 cleaned[k] = v
         if cleaned:
@@ -296,7 +310,7 @@ def _safe_claim_verification_results(
             cleaned["citation_ids"] = [
                 sid
                 for rc in entry["citation_ids"][:_MAX_DIAG_ITEMS]
-                if (sid := _safe_id(rc)) is not None
+                if (sid := _safe_citation_id(rc)) is not None
             ]
         if isinstance(entry.get("issues"), (list, tuple)):
             cleaned["issues"] = _safe_str_list(entry["issues"], max_len=_MAX_ISSUE_LEN)
@@ -323,7 +337,7 @@ def _safe_conflicts(raw: object, *, max_items: int = _MAX_DIAG_ITEMS) -> list[di
             cleaned["chunk_ids"] = [
                 sid
                 for rc in entry["chunk_ids"][:_MAX_DIAG_ITEMS]
-                if (sid := _safe_id(rc)) is not None
+                if (sid := _safe_uuid_id(rc)) is not None
             ]
         if cleaned:
             out.append(cleaned)
