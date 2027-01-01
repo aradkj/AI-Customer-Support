@@ -1,4 +1,19 @@
 import { getAccessToken, getApiBaseUrl } from "./client";
+import {
+  createSSEParser,
+  DEFAULT_MAX_SSE_BUFFER_BYTES,
+  type ParsedSSEBlock,
+  type SSEParser,
+  type SSEParserOptions,
+} from "./sseParser";
+
+export {
+  createSSEParser,
+  DEFAULT_MAX_SSE_BUFFER_BYTES,
+  type ParsedSSEBlock,
+  type SSEParser,
+  type SSEParserOptions,
+};
 
 export type SSEConnectionState = "connecting" | "connected" | "reconnecting" | "resyncing";
 
@@ -15,13 +30,15 @@ export interface SubscribeOrgEventsOptions {
   onResyncRequired: () => void;
   onStateChange?: (state: SSEConnectionState) => void;
   signal: AbortSignal;
+  initialLastSeq?: number;
+  maxDelayMs?: number;
 }
 
 /**
  * Authenticated tenant-scoped SSE client using fetch() + ReadableStream.
  * Keeps the access token strictly in memory (Authorization header, never query params),
- * tracks Last-Event-ID for replay safety, ignores duplicate sequences, and handles
- * resync_required control events with bounded exponential backoff reconnection.
+ * tracks Last-Event-ID for replay safety, ignores duplicate sequences, handles
+ * resync_required control events, and reconnects with bounded exponential backoff.
  */
 export async function subscribeOrgEvents({
   orgId,
@@ -29,10 +46,11 @@ export async function subscribeOrgEvents({
   onResyncRequired,
   onStateChange,
   signal,
+  initialLastSeq = 0,
+  maxDelayMs = 15_000,
 }: SubscribeOrgEventsOptions): Promise<void> {
-  let lastSeq = 0;
+  let lastSeq = Math.max(0, initialLastSeq);
   let attempt = 0;
-  const maxDelayMs = 15_000;
 
   while (!signal.aborted) {
     const token = getAccessToken();
@@ -55,10 +73,10 @@ export async function subscribeOrgEvents({
         { headers, signal },
       );
 
-      if (res.status === 401 || res.status === 403 || !res.ok || !res.body) {
-        if (res.status === 401 || res.status === 403) {
-          return;
-        }
+      if (res.status === 401 || res.status === 403) {
+        return;
+      }
+      if (!res.ok || !res.body) {
         throw new Error(`SSE stream failed with HTTP ${res.status}`);
       }
 
@@ -67,43 +85,27 @@ export async function subscribeOrgEvents({
 
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
-      let buffer = "";
+      let bufferOverflowed = false;
 
-      while (!signal.aborted) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
+      const parser = createSSEParser({
+        onOverflow: () => {
+          bufferOverflowed = true;
+          onStateChange?.("resyncing");
+          onResyncRequired();
+        },
+        onBlock: (block) => {
+          if (signal.aborted) return;
 
-        let boundary = buffer.indexOf("\n\n");
-        while (boundary !== -1) {
-          const rawBlock = buffer.slice(0, boundary);
-          buffer = buffer.slice(boundary + 2);
-          boundary = buffer.indexOf("\n\n");
-
-          let eventName = "message";
-          let eventId: number | null = null;
-          const dataLines: string[] = [];
-
-          for (const line of rawBlock.split(/\r?\n/)) {
-            if (!line || line.startsWith(":")) continue;
-            if (line.startsWith("event:")) {
-              eventName = line.slice(6).trim();
-            } else if (line.startsWith("id:")) {
-              const parsed = Number.parseInt(line.slice(3).trim(), 10);
-              if (Number.isFinite(parsed) && parsed >= 0) eventId = parsed;
-            } else if (line.startsWith("data:")) {
-              dataLines.push(line.slice(5).trim());
-            }
-          }
-
-          if (dataLines.length === 0) continue;
-          const rawData = dataLines.join("\n");
-
-          if (eventName === "resync_required") {
+          if (block.event === "resync_required") {
             onStateChange?.("resyncing");
             try {
-              const parsed = JSON.parse(rawData) as { latest_known_seq?: number };
-              if (
+              const parsed = JSON.parse(block.data) as {
+                status?: string;
+                latest_known_seq?: number;
+              };
+              if (parsed.status === "invalid_cursor") {
+                lastSeq = 0;
+              } else if (
                 typeof parsed.latest_known_seq === "number" &&
                 parsed.latest_known_seq >= lastSeq
               ) {
@@ -113,26 +115,55 @@ export async function subscribeOrgEvents({
               // ignore malformed control payload
             }
             onResyncRequired();
-            continue;
+            return;
+          }
+
+          let eventId: number | null = null;
+          if (block.id !== null && /^\d+$/.test(block.id.trim())) {
+            const parsedId = Number.parseInt(block.id.trim(), 10);
+            if (Number.isSafeInteger(parsedId) && parsedId >= 0) {
+              eventId = parsedId;
+            }
           }
 
           try {
-            const parsed = JSON.parse(rawData) as OrgSSEEvent;
-            const seq = typeof parsed.seq === "number" ? parsed.seq : (eventId ?? 0);
+            const parsed = JSON.parse(block.data) as Partial<OrgSSEEvent>;
+            const seq = typeof parsed.seq === "number" && Number.isSafeInteger(parsed.seq)
+              ? parsed.seq
+              : (eventId ?? 0);
             if (seq > 0 && seq <= lastSeq) {
-              // Deduplicate already-seen sequence numbers safely.
-              continue;
+              // Suppress duplicate or out-of-order already-seen sequence numbers.
+              return;
             }
             if (seq > lastSeq) lastSeq = seq;
             onEvent({
               seq,
-              event_type: parsed.event_type || eventName,
-              payload: parsed.payload ?? {},
-              timestamp: parsed.timestamp,
+              event_type:
+                typeof parsed.event_type === "string" && parsed.event_type
+                  ? parsed.event_type
+                  : block.event,
+              payload:
+                parsed.payload && typeof parsed.payload === "object"
+                  ? (parsed.payload as Record<string, unknown>)
+                  : {},
+              timestamp: typeof parsed.timestamp === "string" ? parsed.timestamp : undefined,
             });
           } catch {
-            // ignore non-JSON event payload
+            // ignore non-JSON event payload without advancing cursor
           }
+        },
+      });
+
+      while (!signal.aborted) {
+        const { value, done } = await reader.read();
+        if (done) {
+          parser.push(decoder.decode());
+          parser.flush();
+          break;
+        }
+        parser.push(decoder.decode(value, { stream: true }));
+        if (bufferOverflowed) {
+          break;
         }
       }
     } catch {
@@ -143,15 +174,15 @@ export async function subscribeOrgEvents({
     attempt += 1;
     const delay = Math.min(1_000 * 2 ** Math.min(attempt, 4), maxDelayMs);
     await new Promise<void>((resolve) => {
-      const timer = window.setTimeout(resolve, delay);
-      signal.addEventListener(
-        "abort",
-        () => {
-          window.clearTimeout(timer);
-          resolve();
-        },
-        { once: true },
-      );
+      const onAbort = () => {
+        window.clearTimeout(timer);
+        resolve();
+      };
+      const timer = window.setTimeout(() => {
+        signal.removeEventListener("abort", onAbort);
+        resolve();
+      }, delay);
+      signal.addEventListener("abort", onAbort, { once: true });
     });
   }
 }

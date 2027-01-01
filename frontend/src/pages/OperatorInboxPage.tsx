@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { AppApiError, api } from "../api/client";
 import { EmptyState, ErrorBanner, StatusBadge } from "../components/States";
 import { useAuthOrg } from "../context/AuthOrgContext";
@@ -14,6 +14,18 @@ const STATUS_OPTIONS = [
   "resolved",
   "closed",
 ] as const;
+
+// Mirrors backend ALLOWED_TICKET_TRANSITIONS in backend/app/modules/tickets/service.py.
+// Backend remains the authoritative enforcer.
+const ALLOWED_STATUS_TRANSITIONS: Record<string, readonly string[]> = {
+  open: ["assigned", "in_progress", "waiting_for_customer", "waiting_for_internal_review", "resolved", "closed"],
+  assigned: ["open", "in_progress", "waiting_for_customer", "waiting_for_internal_review", "resolved", "closed"],
+  in_progress: ["assigned", "waiting_for_customer", "waiting_for_internal_review", "resolved", "closed"],
+  waiting_for_customer: ["in_progress", "waiting_for_internal_review", "resolved", "closed"],
+  waiting_for_internal_review: ["assigned", "in_progress", "waiting_for_customer", "resolved", "closed"],
+  resolved: ["open", "in_progress", "closed"],
+  closed: ["open"],
+};
 
 const PRIORITY_OPTIONS = ["low", "normal", "high", "urgent"] as const;
 
@@ -34,6 +46,8 @@ export function OperatorInboxPage({ orgId }: { orgId: string }) {
   const [escalateReason, setEscalateReason] = useState("");
   const [escalatePriority, setEscalatePriority] = useState("high");
   const [error, setError] = useState<string | null>(null);
+  const selectedIdRef = useRef<string | null>(null);
+  selectedIdRef.current = selectedId;
 
   const loadQueue = useCallback(async () => {
     try {
@@ -53,9 +67,11 @@ export function OperatorInboxPage({ orgId }: { orgId: string }) {
     async (id: string) => {
       try {
         const h = await api.getTicketHistory(orgId, id);
+        if (selectedIdRef.current !== id) return;
         setHistory(h);
         setAssigneeId(h.ticket.assigned_to_user_id ?? "");
       } catch (err) {
+        if (selectedIdRef.current !== id) return;
         setError(err instanceof Error ? err.message : "Failed to load ticket detail.");
       }
     },
@@ -307,11 +323,15 @@ export function OperatorInboxPage({ orgId }: { orgId: string }) {
                   );
                 }}
               >
-                {STATUS_OPTIONS.map((s) => (
-                  <option key={s} value={s}>
-                    {s}
-                  </option>
-                ))}
+                {STATUS_OPTIONS.map((s) => {
+                  const allowed =
+                    s === tk.status || (ALLOWED_STATUS_TRANSITIONS[tk.status]?.includes(s) ?? false);
+                  return (
+                    <option key={s} value={s} disabled={!allowed}>
+                      {s}
+                    </option>
+                  );
+                })}
               </select>
 
               {isSupervisorPlus && tk.status !== "closed" && (
@@ -457,7 +477,9 @@ export function OperatorInboxPage({ orgId }: { orgId: string }) {
               </button>
             </form>
 
-            {(history.assignments.length > 0 || history.escalations.length > 0) && (
+            {(history.assignments.length > 0 ||
+              history.escalations.length > 0 ||
+              history.messages.some((m) => m.message_type === "system_event")) && (
               <div style={{ borderTop: "1px solid #e2e8f0", paddingTop: "0.75rem" }}>
                 <h3 style={{ margin: "0 0 0.5rem", fontSize: "0.95rem" }}>Activity Timeline</h3>
                 {history.escalations.map((esc) => (
@@ -473,6 +495,17 @@ export function OperatorInboxPage({ orgId }: { orgId: string }) {
                     {new Date(a.created_at).toLocaleString()}
                   </div>
                 ))}
+                {history.messages
+                  .filter((m) => m.message_type === "system_event")
+                  .map((ev) => (
+                    <div
+                      key={ev.id}
+                      className="muted"
+                      style={{ fontSize: "0.82rem", marginBottom: "0.25rem" }}
+                    >
+                      Event: {ev.content} · {new Date(ev.created_at).toLocaleString()}
+                    </div>
+                  ))}
               </div>
             )}
           </>

@@ -120,17 +120,20 @@ export function ChatPage({
   }
 
   async function sendText(text: string) {
-    if (!selectedId || !text.trim()) return;
+    if (sending || !selectedId || !text.trim()) return;
+    const targetConvId = selectedId;
     setError(null);
     setSending(true);
     try {
-      const res = await api.sendChatMessage(orgId, selectedId, text.trim());
+      const res = await api.sendChatMessage(orgId, targetConvId, text.trim());
+      if (selectedIdRef.current !== targetConvId) return;
       setDraft("");
       setLastFailedDraft(null);
       setLastResult(res);
       setMessages((prev) => mergeMessagesById(prev, [res.customer_message, res.assistant_message]));
       void loadConvs();
     } catch (err) {
+      if (selectedIdRef.current !== targetConvId) return;
       setLastFailedDraft(text.trim());
       setError(err instanceof Error ? err.message : "Failed to send message.");
     } finally {
